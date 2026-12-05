@@ -288,8 +288,124 @@ func TestProxy_MetricsEndpoint(t *testing.T) {
 	body, _ := io.ReadAll(rr2.Body)
 	logOutput := string(body)
 
-	if !strings.Contains(logOutput, "reverse_proxy_requests_total") {
-		t.Errorf("expected metrics output to contain 'reverse_proxy_requests_total', got:\n%s", logOutput)
+	expectedMetrics := []string{
+		"reverse_proxy_requests_total",
+		"reverse_proxy_rate_limited_total",
+		"reverse_proxy_bad_gateway_total",
+		"reverse_proxy_gateway_timeout_total",
+	}
+
+	for _, metric := range expectedMetrics {
+		if !strings.Contains(logOutput, metric) {
+			t.Errorf("expected metrics output to contain %q, got:\n%s", metric, logOutput)
+		}
+	}
+}
+
+func TestProxy_MetricsEndpoint_IncrementsCounters(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// Test rate limiting counter (429)
+	resolver := NewMapResolver(map[string]string{
+		"bookmarks.local": upstream.URL,
+	})
+
+	// allow: false = force blocking to test 429
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: false}, nil, 1*time.Second, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	req.Host = "bookmarks.local"
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusTooManyRequests {
+		t.Errorf("expected status 429, got %d", rr.Code)
+	}
+
+	// Check metrics endpoint for rate_limited counter
+	reqMetrics := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	reqMetrics.Host = "bookmarks.local"
+	rrMetrics := httptest.NewRecorder()
+	proxy.ServeHTTP(rrMetrics, reqMetrics)
+
+	body, _ := io.ReadAll(rrMetrics.Body)
+	logOutput := string(body)
+
+	if !strings.Contains(logOutput, "reverse_proxy_rate_limited_total 1") {
+		t.Errorf("expected rate_limited_total to be 1 after one 429, got:\n%s", logOutput)
+	}
+}
+
+func TestProxy_MetricsEndpoint_BadGateway(t *testing.T) {
+	resolver := NewMapResolver(map[string]string{
+		"bookmarks.local": "http://127.0.0.1:1", // Port 1 is almost always refused
+	})
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "bookmarks.local"
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusBadGateway {
+		t.Errorf("expected status 502, got %d", rr.Code)
+	}
+
+	// Check metrics endpoint for bad_gateway counter
+	reqMetrics := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	reqMetrics.Host = "bookmarks.local"
+	rrMetrics := httptest.NewRecorder()
+	proxy.ServeHTTP(rrMetrics, reqMetrics)
+
+	body, _ := io.ReadAll(rrMetrics.Body)
+	logOutput := string(body)
+
+	if !strings.Contains(logOutput, "reverse_proxy_bad_gateway_total 1") {
+		t.Errorf("expected bad_gateway_total to be 1 after one 502, got:\n%s", logOutput)
+	}
+}
+
+func TestProxy_MetricsEndpoint_GatewayTimeout(t *testing.T) {
+	// Upstream that sleeps longer than the proxy timeout
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	resolver := NewMapResolver(map[string]string{
+		"bookmarks.local": upstream.URL,
+	})
+
+	// Proxy with a very short timeout (50ms)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 50*time.Millisecond, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "bookmarks.local"
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusGatewayTimeout {
+		t.Errorf("expected status 504, got %d", rr.Code)
+	}
+
+	// Check metrics endpoint for gateway_timeout counter
+	reqMetrics := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	reqMetrics.Host = "bookmarks.local"
+	rrMetrics := httptest.NewRecorder()
+	proxy.ServeHTTP(rrMetrics, reqMetrics)
+
+	body, _ := io.ReadAll(rrMetrics.Body)
+	logOutput := string(body)
+
+	if !strings.Contains(logOutput, "reverse_proxy_gateway_timeout_total 1") {
+		t.Errorf("expected gateway_timeout_total to be 1 after one 504, got:\n%s", logOutput)
 	}
 }
 

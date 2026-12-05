@@ -112,12 +112,15 @@ func (r *statusRecorder) WriteHeader(status int) {
 
 // Proxy is our main handler that wraps the standard library's ReverseProxy.
 type Proxy struct {
-	resolver   Resolver
-	limiter    RateLimiter
-	logger     *slog.Logger
-	timeout    time.Duration
-	requests   atomic.Uint64 // Total requests counter
-	corsConfig *CORSConfig
+	resolver      Resolver
+	limiter       RateLimiter
+	logger        *slog.Logger
+	timeout       time.Duration
+	requests      atomic.Uint64 // Total requests counter
+	rateLimited   atomic.Uint64 // Rate limited (429) requests counter
+	badGateway    atomic.Uint64 // Bad gateway (502) requests counter
+	gatewayTimeout atomic.Uint64 // Gateway timeout (504) requests counter
+	corsConfig    *CORSConfig
 }
 
 // NewProxy creates a new Proxy with the given Resolver, RateLimiter, Logger, and Timeout.
@@ -162,6 +165,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		// 4. Check Rate Limit
 		if !p.limiter.Allow(r.Context(), ip) {
+			p.rateLimited.Add(1)
 			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 			p.logRequest(r, http.StatusTooManyRequests, start)
 			return
@@ -198,10 +202,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				status := http.StatusBadGateway
 				if errors.Is(err, context.DeadlineExceeded) {
 					status = http.StatusGatewayTimeout
+					p.gatewayTimeout.Add(1)
 				} else {
 					var netErr net.Error
 					if errors.As(err, &netErr) && netErr.Timeout() {
 						status = http.StatusGatewayTimeout
+						p.gatewayTimeout.Add(1)
+					} else {
+						p.badGateway.Add(1)
 					}
 				}
 				http.Error(w, http.StatusText(status), status)
@@ -237,6 +245,21 @@ func (p *Proxy) serveMetrics(w http.ResponseWriter) {
 	fmt.Fprintf(w, "# HELP reverse_proxy_requests_total Total number of requests handled by the proxy.\n")
 	fmt.Fprintf(w, "# TYPE reverse_proxy_requests_total counter\n")
 	fmt.Fprintf(w, "reverse_proxy_requests_total %d\n", p.requests.Load())
+
+	// Write the rate limited (429) requests metric
+	fmt.Fprintf(w, "# HELP reverse_proxy_rate_limited_total Total number of requests rate limited (429).\n")
+	fmt.Fprintf(w, "# TYPE reverse_proxy_rate_limited_total counter\n")
+	fmt.Fprintf(w, "reverse_proxy_rate_limited_total %d\n", p.rateLimited.Load())
+
+	// Write the bad gateway (502) requests metric
+	fmt.Fprintf(w, "# HELP reverse_proxy_bad_gateway_total Total number of requests resulting in bad gateway (502).\n")
+	fmt.Fprintf(w, "# TYPE reverse_proxy_bad_gateway_total counter\n")
+	fmt.Fprintf(w, "reverse_proxy_bad_gateway_total %d\n", p.badGateway.Load())
+
+	// Write the gateway timeout (504) requests metric
+	fmt.Fprintf(w, "# HELP reverse_proxy_gateway_timeout_total Total number of requests resulting in gateway timeout (504).\n")
+	fmt.Fprintf(w, "# TYPE reverse_proxy_gateway_timeout_total counter\n")
+	fmt.Fprintf(w, "reverse_proxy_gateway_timeout_total %d\n", p.gatewayTimeout.Load())
 }
 
 // logRequest emits a structured JSON log for the request.

@@ -102,6 +102,17 @@ func main() {
 
 		logger.Info("request", "host", host, "path", path, "method", r.Method)
 
+		// METRICS ENDPOINT - MUST BE FIRST to avoid SPA fallback
+		if path == "/metrics" {
+			// Delegate to the proxy's metrics handler which has the actual counters
+			// For now, serve directly - in production this should proxy to the internal proxy
+			// Since the proxy is not accessible here, we serve a placeholder
+			// TODO: In production, the metrics should be exposed by the actual proxy instance
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			w.Write([]byte("# Reverse proxy metrics - NOT IMPLEMENTED IN MAIN GO YET\n"))
+			return
+		}
+
 		// REGRA 1: Host-based routing
 		switch host {
 		case "api.nuntix.com.br":
@@ -147,12 +158,6 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok"}`))
-	})
-
-	// Metrics endpoint (served directly, not proxied)
-	http.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		w.Write([]byte("# Reverse proxy metrics\n"))
 	})
 
 	// Start HTTP server (ACME challenge and HTTPS redirect)

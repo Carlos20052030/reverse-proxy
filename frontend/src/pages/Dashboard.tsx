@@ -2,6 +2,19 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import api, { safeJson } from '../lib/api';
+import {
+    LineChart,
+    Line,
+    AreaChart,
+    Area,
+    XAxis,
+    YAxis,
+    CartesianGrid,
+    Tooltip,
+    ResponsiveContainer,
+    Legend,
+} from 'recharts';
+import { useObservabilityMetrics } from '../lib/observabilityApi';
 
 interface UsageData {
     plan: 'free' | 'pro';
@@ -34,6 +47,12 @@ export default function Dashboard() {
     const [toast, setToast] = useState<Toast | null>(null);
     const [showApiKeyModal, setShowApiKeyModal] = useState(false);
     const [newApiKey, setNewApiKey] = useState<string | null>(null);
+
+    // Observability metrics
+    const { metrics: obsMetrics, loading: obsLoading, error: obsError } = useObservabilityMetrics({
+        pollingIntervalMs: 30000,
+        enabled: true,
+    });
 
     // Check for new API key in sessionStorage on mount
     useEffect(() => {
@@ -339,6 +358,206 @@ export default function Dashboard() {
                 ) : (
                     <p className="text-slate-500">Nenhuma métrica disponível.</p>
                 )}
+
+                {/* Observability Section */}
+                <div>
+                    <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Observabilidade</h2>
+                    {obsError && (
+                        <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700" role="alert">
+                            Erro ao carregar métricas de observabilidade: {obsError}
+                        </div>
+                    )}
+                    {obsLoading ? (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            {[1, 2, 3].map((i) => (
+                                <div key={i} className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm animate-pulse">
+                                    <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-1/3 mb-4" />
+                                    <div className="h-64 bg-slate-200 dark:bg-slate-700 rounded" />
+                                </div>
+                            ))}
+                        </div>
+                    ) : obsMetrics ? (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            {/* Total Requests Chart */}
+                            <div className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                                <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Total de Requisições</h3>
+                                <div className="h-64" role="img" aria-label="Gráfico de total de requisições ao longo do tempo">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <AreaChart data={obsMetrics.requestsHistory.length > 0 ? obsMetrics.requestsHistory : [{ timestamp: Date.now(), value: 0 }]}>
+                                            <defs>
+                                                <linearGradient id="colorTotalRequests" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                                                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                                                </linearGradient>
+                                            </defs>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                                            <XAxis
+                                                dataKey="timestamp"
+                                                tickFormatter={(value) => new Date(value).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickCount={5}
+                                            />
+                                            <YAxis
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickFormatter={(value) => new Intl.NumberFormat('pt-BR').format(value)}
+                                                tickCount={5}
+                                            />
+                                            <Tooltip
+                                                contentStyle={{
+                                                    backgroundColor: '#fff',
+                                                    border: '1px solid #e2e8f0',
+                                                    borderRadius: '8px',
+                                                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                                                }}
+                                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                                formatter={(value: any) => [value ? new Intl.NumberFormat('pt-BR').format(value) : '0', 'Requisições (delta 30s)']}
+                                            />
+                                            <Legend />
+                                            <Area
+                                                type="monotone"
+                                                dataKey="value"
+                                                stroke="#3b82f6"
+                                                strokeWidth={2}
+                                                fillOpacity={1}
+                                                fill="url(#colorTotalRequests)"
+                                            />
+                                        </AreaChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <p className="text-sm text-slate-500 dark:text-slate-400 mt-3 text-center">
+                                    Total: {formatNumber(obsMetrics.totalRequests)}
+                                </p>
+                            </div>
+
+                            {/* Rate Limited (429) Chart */}
+                            <div className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                                <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Rate Limit (429)</h3>
+                                <div className="h-64" role="img" aria-label="Gráfico de requisições com rate limit 429">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <AreaChart data={obsMetrics.rateLimitedHistory.length > 0 ? obsMetrics.rateLimitedHistory : [{ timestamp: Date.now(), value: 0 }]}>
+                                            <defs>
+                                                <linearGradient id="colorRateLimited" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3} />
+                                                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+                                                </linearGradient>
+                                            </defs>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                                            <XAxis
+                                                dataKey="timestamp"
+                                                tickFormatter={(value) => new Date(value).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickCount={5}
+                                            />
+                                            <YAxis
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickFormatter={(value) => new Intl.NumberFormat('pt-BR').format(value)}
+                                                tickCount={5}
+                                            />
+                                            <Tooltip
+                                                contentStyle={{
+                                                    backgroundColor: '#fff',
+                                                    border: '1px solid #e2e8f0',
+                                                    borderRadius: '8px',
+                                                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                                                }}
+                                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                                formatter={(value: any) => [value ? new Intl.NumberFormat('pt-BR').format(value) : '0', 'Requisições 429 (delta 30s)']}
+                                            />
+                                            <Legend />
+                                            <Area
+                                                type="monotone"
+                                                dataKey="value"
+                                                stroke="#f59e0b"
+                                                strokeWidth={2}
+                                                fillOpacity={1}
+                                                fill="url(#colorRateLimited)"
+                                            />
+                                        </AreaChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <p className="text-sm text-slate-500 dark:text-slate-400 mt-3 text-center">
+                                    Total: {formatNumber(obsMetrics.rateLimited429)}
+                                </p>
+                            </div>
+
+                            {/* Errors (502/504) Chart */}
+                            <div className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                                <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Erros 5xx</h3>
+                                <div className="h-64" role="img" aria-label="Gráfico de erros 502 e 504">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <LineChart data={obsMetrics.badGatewayHistory.length > 0 ? obsMetrics.badGatewayHistory.map((point, i) => ({
+                                            timestamp: point.timestamp,
+                                            badGateway: point.value,
+                                            gatewayTimeout: obsMetrics.gatewayTimeoutHistory[i]?.value ?? 0
+                                        })) : [{ timestamp: Date.now(), badGateway: 0, gatewayTimeout: 0 }]}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                                            <XAxis
+                                                dataKey="timestamp"
+                                                tickFormatter={(value) => new Date(value).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickCount={5}
+                                            />
+                                            <YAxis
+                                                stroke="#94a3b8"
+                                                fontSize={12}
+                                                tickFormatter={(value) => new Intl.NumberFormat('pt-BR').format(value)}
+                                                tickCount={5}
+                                            />
+                                            <Tooltip
+                                                contentStyle={{
+                                                    backgroundColor: '#fff',
+                                                    border: '1px solid #e2e8f0',
+                                                    borderRadius: '8px',
+                                                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                                                }}
+                                            />
+                                            <Legend />
+                                            <Line
+                                                type="monotone"
+                                                dataKey="badGateway"
+                                                stroke="#ef4444"
+                                                strokeWidth={2}
+                                                dot={{ fill: '#ef4444', strokeWidth: 2 }}
+                                                name="Bad Gateway (502)"
+                                            />
+                                            <Line
+                                                type="monotone"
+                                                dataKey="gatewayTimeout"
+                                                stroke="#f97316"
+                                                strokeWidth={2}
+                                                dot={{ fill: '#f97316', strokeWidth: 2 }}
+                                                name="Gateway Timeout (504)"
+                                            />
+                                        </LineChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <div className="mt-3 flex justify-center gap-4 text-sm">
+                                    <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                                        <span className="w-3 h-3 rounded-full bg-red-500" />
+                                        502: {formatNumber(obsMetrics.badGateway502)}
+                                    </span>
+                                    <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                                        <span className="w-3 h-3 rounded-full bg-orange-500" />
+                                        504: {formatNumber(obsMetrics.gatewayTimeout504)}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            {[1, 2, 3].map((i) => (
+                                <div key={i} className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                                    <p className="text-slate-500 dark:text-slate-400 text-center py-8">Nenhum dado de observabilidade disponível</p>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
 
                 {/* Quick Links Grid */}
                 <div>

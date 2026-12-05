@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
-import { vi } from 'vitest';
+import { vi, beforeEach } from 'vitest';
 import Dashboard from './Dashboard';
 
 // Mock localStorage
@@ -19,70 +19,92 @@ Object.defineProperty(window, 'localStorage', {
 // Mock window.confirm
 window.confirm = vi.fn(() => true);
 
-// Mock fetch
-global.fetch = vi.fn();
-
 const mockUsageDataFree = {
-    plan: 'free',
+    plan: 'free' as const,
     subscription_ends_at: '2024-12-31T23:59:59Z',
     requests: { used: 1500, limit: 10000 },
     webhooks: { used: 2, limit: 3 },
 };
 
 const mockUsageDataPro = {
-    plan: 'pro',
+    plan: 'pro' as const,
     subscription_ends_at: '2024-12-31T23:59:59Z',
     requests: { used: 50000, limit: 1000000 },
     webhooks: { used: 25, limit: 100 },
 };
 
-const renderWithRouter = () => {
+// Mock Prometheus metrics response
+const mockMetricsResponse = `
+# HELP reverse_proxy_requests_total Total number of requests handled by the proxy.
+# TYPE reverse_proxy_requests_total counter
+reverse_proxy_requests_total 10000
+# HELP reverse_proxy_rate_limited_total Total number of requests rate limited (429).
+# TYPE reverse_proxy_rate_limited_total counter
+reverse_proxy_rate_limited_total 42
+# HELP reverse_proxy_bad_gateway_total Total number of requests resulting in bad gateway (502).
+# TYPE reverse_proxy_bad_gateway_total counter
+reverse_proxy_bad_gateway_total 5
+# HELP reverse_proxy_gateway_timeout_total Total number of requests resulting in gateway timeout (504).
+# TYPE reverse_proxy_gateway_timeout_total counter
+reverse_proxy_gateway_timeout_total 3
+`;
+
+// Create a mock fetch that returns different responses based on URL
+function createMockFetch(billingData = mockUsageDataFree, billingError = false) {
+    return vi.fn((url: string) => {
+        if (url.includes('/api/billing/usage')) {
+            if (billingError) {
+                return Promise.resolve({
+                    ok: false,
+                    status: 500,
+                    statusText: 'Internal Server Error',
+                    headers: {
+                        get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+                    },
+                    json: () => Promise.resolve({ message: 'Error' }),
+                    text: () => Promise.resolve('Error'),
+                });
+            }
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                headers: {
+                    get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+                },
+                json: () => Promise.resolve(billingData),
+                text: () => Promise.resolve(JSON.stringify(billingData)),
+            });
+        }
+
+        if (url.includes('/metrics')) {
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                headers: {
+                    get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/plain' : null),
+                },
+                text: () => Promise.resolve(mockMetricsResponse),
+            });
+        }
+
+        return Promise.resolve({
+            ok: false,
+            status: 404,
+            statusText: 'Not Found',
+        });
+    });
+}
+
+const renderWithRouter = (fetchMock = createMockFetch()) => {
     mockLocalStorage.getItem.mockReturnValue('mock-token');
+    global.fetch = fetchMock;
     return render(
         <BrowserRouter>
             <Dashboard />
         </BrowserRouter>
     );
-};
-
-const mockFetchSuccess = (data: any) => {
-    (global.fetch as any).mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        headers: {
-            get: (name: string) => {
-                if (name.toLowerCase() === 'content-type') {
-                    return 'application/json';
-                }
-                return null;
-            },
-        },
-        json: () => Promise.resolve(data),
-        text: () => Promise.resolve(JSON.stringify(data)),
-    });
-};
-
-const mockFetchError = (status = 500) => {
-    const statusTexts: Record<number, string> = {
-        401: 'Unauthorized',
-        500: 'Internal Server Error',
-    };
-    (global.fetch as any).mockResolvedValueOnce({
-        ok: false,
-        status,
-        statusText: statusTexts[status] || 'Internal Server Error',
-        headers: {
-            get: (name: string) => {
-                if (name.toLowerCase() === 'content-type') {
-                    return 'application/json';
-                }
-                return null;
-            },
-        },
-        json: () => Promise.resolve({ message: 'Error' }),
-        text: () => Promise.resolve('Error'),
-    });
 };
 
 // Helper to check if text exists anywhere in the document
@@ -98,22 +120,21 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('renders the page title', () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         expect(screen.getByText('Bem-vindo ao seu API Gateway')).toBeInTheDocument();
     });
 
     it('shows loading skeleton initially', () => {
-        (global.fetch as any).mockImplementation(() => new Promise(() => {}));
-        renderWithRouter();
+        const neverResolvingFetch = vi.fn(() => new Promise(() => {}));
+        global.fetch = neverResolvingFetch;
+        renderWithRouter(neverResolvingFetch);
 
         // Loading skeleton has animate-pulse class
         expect(screen.getByTestId('loading-skeleton')).toBeInTheDocument();
     });
 
     it('displays total requests metric with real data', async () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         await waitFor(() => {
@@ -127,7 +148,6 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('displays API status metric', async () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         await waitFor(() => {
@@ -139,7 +159,6 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('displays plan quota metric with real data', async () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         await waitFor(() => {
@@ -151,8 +170,7 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('displays pro plan with higher limits', async () => {
-        mockFetchSuccess(mockUsageDataPro);
-        renderWithRouter();
+        renderWithRouter(createMockFetch(mockUsageDataPro));
 
         await waitFor(() => {
             expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
@@ -164,7 +182,6 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('shows webhooks usage in plan metric', async () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         await waitFor(() => {
@@ -176,8 +193,7 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('shows error message when fetch fails', async () => {
-        mockFetchError(500);
-        renderWithRouter();
+        renderWithRouter(createMockFetch(mockUsageDataFree, true));
 
         await waitFor(() => {
             expect(screen.getByText(/Erro ao carregar métricas/i)).toBeInTheDocument();
@@ -185,7 +201,6 @@ describe('Dashboard Page - Loading & Display', () => {
     });
 
     it('shows quick links section', async () => {
-        mockFetchSuccess(mockUsageDataFree);
         renderWithRouter();
 
         await waitFor(() => {
@@ -207,7 +222,8 @@ describe('Dashboard Page - Auth', () => {
 
     it('fetches without Authorization header when no token', () => {
         mockLocalStorage.getItem.mockReturnValue(null);
-        mockFetchSuccess(mockUsageDataFree);
+        const fetchMock = createMockFetch();
+        global.fetch = fetchMock;
 
         render(
             <BrowserRouter>
@@ -215,7 +231,8 @@ describe('Dashboard Page - Auth', () => {
             </BrowserRouter>
         );
 
-        expect(global.fetch).toHaveBeenCalledTimes(1);
+        // Should call both /api/billing/usage and /metrics
+        expect(global.fetch).toHaveBeenCalledTimes(2);
         expect(global.fetch).toHaveBeenCalledWith('/api/billing/usage', expect.objectContaining({
             method: 'GET',
             headers: expect.objectContaining({
