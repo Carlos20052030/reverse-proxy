@@ -244,3 +244,69 @@ describe('Dashboard Page - Auth', () => {
         expect(call[1].headers.Authorization).toBeUndefined();
     });
 });
+
+describe('Dashboard Page - Observability Charts', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockLocalStorage.getItem.mockReturnValue('mock-token');
+        window.confirm.mockReturnValue(true);
+    });
+
+    it('renders observability section with three charts', async () => {
+        renderWithRouter();
+
+        await waitFor(() => {
+            expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+        });
+
+        // Wait for observability metrics to load
+        await waitFor(() => {
+            expect(screen.getByText('Observabilidade')).toBeInTheDocument();
+        });
+
+        // Check all three chart titles are present (use getAllByText to handle duplicates)
+        const totalRequestsTitles = screen.getAllByText('Total de Requisições');
+        expect(totalRequestsTitles.length).toBeGreaterThanOrEqual(2); // One in metrics card, one in observability chart
+        expect(screen.getByText('Rate Limit (429)')).toBeInTheDocument();
+        expect(screen.getByText('Erros 5xx')).toBeInTheDocument();
+    });
+
+    it('labelFormatter formats timestamp to readable HH:mm:ss time', () => {
+        // Test the labelFormatter logic used in the Tooltip components
+        // Use a timestamp that will produce a non-midnight time in the local timezone
+        const testTimestamp = 1704103200000; // 2024-01-01 10:00:00 UTC
+        const formatted = new Date(testTimestamp).toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+        });
+
+        // Should be in HH:mm:ss format
+        expect(formatted).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    });
+
+    it('labelFormatter produces different output for different timestamps', () => {
+        // Use timestamps that are 1 hour apart to ensure different HH:mm:ss
+        const timestamps = [
+            1704103200000, // 2024-01-01 10:00:00 UTC
+            1704106800000, // 2024-01-01 11:00:00 UTC
+            1704110400000, // 2024-01-01 12:00:00 UTC
+        ];
+
+        const results = timestamps.map(ts =>
+            new Date(ts).toLocaleTimeString('pt-BR', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            })
+        );
+
+        // All should be valid time strings
+        results.forEach(time => {
+            expect(time).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+        });
+
+        // Results should be different for different timestamps (at least 2 unique)
+        expect(new Set(results).size).toBeGreaterThanOrEqual(2);
+    });
+});

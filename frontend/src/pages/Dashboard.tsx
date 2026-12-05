@@ -413,6 +413,10 @@ export default function Dashboard() {
                                                 }}
                                                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                                                 formatter={(value: any) => [value ? new Intl.NumberFormat('pt-BR').format(value) : '0', 'Requisições (delta 30s)']}
+                                                labelFormatter={(value) => {
+                                                    const timestamp = value as number | undefined;
+                                                    return timestamp ? new Date(timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+                                                }}
                                             />
                                             <Legend />
                                             <Area
@@ -466,6 +470,10 @@ export default function Dashboard() {
                                                 }}
                                                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                                                 formatter={(value: any) => [value ? new Intl.NumberFormat('pt-BR').format(value) : '0', 'Requisições 429 (delta 30s)']}
+                                                labelFormatter={(value) => {
+                                                    const timestamp = value as number | undefined;
+                                                    return timestamp ? new Date(timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+                                                }}
                                             />
                                             <Legend />
                                             <Area
@@ -515,6 +523,12 @@ export default function Dashboard() {
                                                     borderRadius: '8px',
                                                     boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
                                                 }}
+                                                labelFormatter={(value) => {
+                                                    const timestamp = value as number | undefined;
+                                                    return timestamp ? new Date(timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+                                                }}
+                                                allowEscapeViewBox={{ x: false, y: false }}
+                                                wrapperStyle={{ zIndex: 20, maxWidth: '220px' }}
                                             />
                                             <Legend />
                                             <Line
