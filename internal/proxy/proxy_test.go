@@ -437,3 +437,62 @@ func TestProxy_PassesCustomHeaders(t *testing.T) {
 		t.Errorf("expected status 200, got %d", rr.Code)
 	}
 }
+
+// TestProxy_MetricsEndpoint_UnknownHost verifies that /metrics works even for hosts
+// not in the resolver map (e.g., nuntix.com.br which uses path-based routing in main.go).
+// This prevents regression where /metrics on nuntix.com.br returns SPA index.html instead of metrics.
+func TestProxy_MetricsEndpoint_UnknownHost(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	// Resolver only knows about api.nuntix.com.br and webhooks.nuntix.com.br
+	// nuntix.com.br is NOT in the resolver (handled by path-based routing in main.go)
+	resolver := NewMapResolver(map[string]string{
+		"api.nuntix.com.br":        upstream.URL,
+		"webhooks.nuntix.com.br":   upstream.URL,
+	})
+
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+
+	// Request /metrics with Host: nuntix.com.br (not in resolver)
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Host = "nuntix.com.br"
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	// Should return 200 with Prometheus metrics, NOT 404 or SPA fallback
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected status 200 for /metrics on unknown host, got %d", rr.Code)
+	}
+
+	// Verify Content-Type is Prometheus text format
+	contentType := rr.Header().Get("Content-Type")
+	if contentType != "text/plain; version=0.0.4" {
+		t.Errorf("expected Content-Type 'text/plain; version=0.0.4', got %q", contentType)
+	}
+
+	body, _ := io.ReadAll(rr.Body)
+	logOutput := string(body)
+
+	// Verify all 4 metrics are present
+	expectedMetrics := []string{
+		"reverse_proxy_requests_total",
+		"reverse_proxy_rate_limited_total",
+		"reverse_proxy_bad_gateway_total",
+		"reverse_proxy_gateway_timeout_total",
+	}
+
+	for _, metric := range expectedMetrics {
+		if !strings.Contains(logOutput, metric) {
+			t.Errorf("expected metrics output to contain %q, got:\n%s", metric, logOutput)
+		}
+	}
+
+	// Verify it's NOT HTML (SPA fallback)
+	if strings.Contains(logOutput, "<!DOCTYPE html") || strings.Contains(logOutput, "<html") {
+		t.Errorf("expected Prometheus metrics, got HTML (SPA fallback)")
+	}
+}

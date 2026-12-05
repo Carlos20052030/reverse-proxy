@@ -96,7 +96,13 @@ func main() {
 
 		logger.Info("request", "host", host, "path", path, "method", r.Method)
 
-		// The proxy handles /metrics internally
+		// Intercept /metrics FIRST - before any host/SPA routing
+		// This ensures GET /metrics returns Prometheus metrics on ALL hosts (including nuntix.com.br)
+		if path == "/metrics" {
+			proxyInstance.ServeHTTP(w, r)
+			return
+		}
+
 		// Handle webhooks.nuntix.com.br directly without /api/ path stripping
 		if host == "webhooks.nuntix.com.br" {
 			webhookDirectProxy.ServeHTTP(w, r)
@@ -123,7 +129,7 @@ func main() {
 			}
 		}
 
-		// Delegate to the proxy for all other cases (including /metrics, api.nuntix.com.br)
+		// Delegate to the proxy for all other cases (api.nuntix.com.br, etc.)
 		proxyInstance.ServeHTTP(w, r)
 	})
 
