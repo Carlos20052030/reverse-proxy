@@ -14,6 +14,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/Carlos20052030/reverse-proxy/internal/proxy"
 )
 
 func main() {
@@ -49,41 +51,38 @@ func main() {
 	bookmarksAPI, _ := url.Parse("http://127.0.0.1:8081")
 	webhookDispatcher, _ := url.Parse("http://127.0.0.1:8082")
 
-	// Transport with timeout
-	transport := &http.Transport{
-		ResponseHeaderTimeout: 5 * time.Second,
-	}
+	// Create the proxy with resolver, rate limiter, and metrics
+	// The resolver maps hosts to upstream URLs
+	resolver := proxy.NewMapResolver(map[string]string{
+		"api.nuntix.com.br":        bookmarksAPI.String(),
+		"webhooks.nuntix.com.br":   webhookDispatcher.String(),
+		// nuntix.com.br routes based on path prefix in the proxy's ServeHTTP
+	})
 
-	// Reverse proxy for bookmarks-api (api.nuntix.com.br + nuntix.com.br/api/*)
-	bookmarksProxy := &httputil.ReverseProxy{
-		Transport: transport,
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(bookmarksAPI)
-			r.Out.Host = r.In.Host
-			r.SetXForwarded()
+	// Rate limiter - use InMemoryRateLimiter with high limits for development
+	// In production, configure appropriate rate/burst values
+	rateLimiter := proxy.NewInMemoryRateLimiter(1000, 2000) // 1000 req/s, burst of 2000
 
-			// Strip /api prefix for nuntix.com.br host
-			if strings.HasPrefix(r.Out.URL.Path, "/api/") {
-				r.Out.URL.Path = strings.TrimPrefix(r.Out.URL.Path, "/api")
-			}
-			if r.Out.URL.Path == "/api" {
-				r.Out.URL.Path = "/"
-			}
+	// Create the proxy with 5s timeout and CORS config
+	corsConfig := proxy.DefaultCORSConfig()
+	proxyInstance := proxy.NewProxy(resolver, rateLimiter, logger, 5*time.Second, corsConfig)
+
+	// Static file server for React frontend
+	staticDir := "./frontend/dist"
+	fs := http.FileServer(http.Dir(staticDir))
+
+	// Main handler - wraps the proxy with SPA fallback for nuntix.com.br
+	// For webhooks.nuntix.com.br, we use a direct proxy without /api/ path stripping
+	// to preserve production behavior (old main.go had "No path rewriting needed")
+	webhookDirectProxy := &httputil.ReverseProxy{
+		Transport: &http.Transport{
+			ResponseHeaderTimeout: 5 * time.Second,
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			logger.Error("bookmarks proxy error", "error", err, "path", r.URL.Path)
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
-		},
-	}
-
-	// Reverse proxy for webhook-dispatcher (webhooks.nuntix.com.br)
-	webhookProxy := &httputil.ReverseProxy{
-		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(webhookDispatcher)
 			r.Out.Host = r.In.Host
 			r.SetXForwarded()
-			// No path rewriting needed for webhooks.nuntix.com.br
+			// No path rewriting for webhooks.nuntix.com.br (preserves old behavior)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			logger.Error("webhook proxy error", "error", err, "path", r.URL.Path)
@@ -91,66 +90,41 @@ func main() {
 		},
 	}
 
-	// Static file server for React frontend
-	staticDir := "./frontend/dist"
-	fs := http.FileServer(http.Dir(staticDir))
-
-	// Main handler - routes by Host header
 	mainHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.Split(r.Host, ":")[0]
 		path := r.URL.Path
 
 		logger.Info("request", "host", host, "path", path, "method", r.Method)
 
-		// METRICS ENDPOINT - MUST BE FIRST to avoid SPA fallback
-		if path == "/metrics" {
-			// Delegate to the proxy's metrics handler which has the actual counters
-			// For now, serve directly - in production this should proxy to the internal proxy
-			// Since the proxy is not accessible here, we serve a placeholder
-			// TODO: In production, the metrics should be exposed by the actual proxy instance
-			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-			w.Write([]byte("# Reverse proxy metrics - NOT IMPLEMENTED IN MAIN GO YET\n"))
+		// The proxy handles /metrics internally
+		// Handle webhooks.nuntix.com.br directly without /api/ path stripping
+		if host == "webhooks.nuntix.com.br" {
+			webhookDirectProxy.ServeHTTP(w, r)
 			return
 		}
 
-		// REGRA 1: Host-based routing
-		switch host {
-		case "api.nuntix.com.br":
-			// ALL requests to bookmarks-api
-			bookmarksProxy.ServeHTTP(w, r)
-			return
-
-		case "webhooks.nuntix.com.br":
-			// ALL requests to webhook-dispatcher
-			webhookProxy.ServeHTTP(w, r)
-			return
-
-		case "nuntix.com.br":
-			// REGRA 2: Path-based routing for main host
+		// For nuntix.com.br, we need to handle SPA fallback for non-API paths
+		if host == "nuntix.com.br" {
+			// Check if it's an API path that should be proxied
 			if strings.HasPrefix(path, "/api/webhooks") {
-				// /api/webhooks* → webhook-dispatcher (strip /api/webhooks prefix so backend receives /webhooks, /deliveries, /events, etc.)
+				// /api/webhooks* → webhook-dispatcher
 				r.URL.Path = strings.TrimPrefix(path, "/api/webhooks")
-				// Handle root case (empty path becomes /)
 				if r.URL.Path == "" {
 					r.URL.Path = "/"
 				}
-				webhookProxy.ServeHTTP(w, r)
+				r.Host = "webhooks.nuntix.com.br"
+			} else if strings.HasPrefix(path, "/api/") {
+				// /api/* → bookmarks-api
+				r.Host = "api.nuntix.com.br"
+			} else {
+				// ALL other paths → React SPA
+				serveReactApp(w, r, staticDir, fs)
 				return
 			}
-			if strings.HasPrefix(path, "/api/") {
-				// /api/* → bookmarks-api (strip /api prefix)
-				bookmarksProxy.ServeHTTP(w, r)
-				return
-			}
-			// ALL other paths → React SPA
-			serveReactApp(w, r, staticDir, fs)
-			return
-
-		default:
-			// Unknown host - serve React app (or 404)
-			serveReactApp(w, r, staticDir, fs)
-			return
 		}
+
+		// Delegate to the proxy for all other cases (including /metrics, api.nuntix.com.br)
+		proxyInstance.ServeHTTP(w, r)
 	})
 
 	// Health check endpoint (optional, for monitoring)
