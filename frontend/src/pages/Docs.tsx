@@ -259,17 +259,22 @@ export default function Docs() {
 
             <div className="space-y-4 mb-6">
               {[
-                { event: 'push', desc: 'Disparado na criação de bookmark via <code className="font-mono">POST /bookmarks</code>', dataFields: 'id, url, title, tags, created_at' },
-                { event: 'bookmark.updated', desc: 'Disparado na atualização de bookmark via <code className="font-mono">PUT /bookmarks/{id}</code>', dataFields: 'id, url, title, tags, created_at, updated_at' },
-                { event: 'bookmark.deleted', desc: 'Disparado na exclusão de bookmark via <code className="font-mono">DELETE /bookmarks/{id}</code>', dataFields: 'id (apenas o ID do bookmark removido)' },
-                { event: 'bookmark.tag_added', desc: 'Disparado ao anexar tag a bookmark via <code className="font-mono">POST /bookmarks/{id}/tags/{tagID}</code>', dataFields: 'bookmark_id, tag_id, tag_name' },
-                { event: 'bookmark.tag_removed', desc: 'Disparado ao remover tag de bookmark via <code className="font-mono">DELETE /bookmarks/{id}/tags/{tagID}</code>', dataFields: 'bookmark_id, tag_id, tag_name' },
+                { event: 'push', method: 'POST', path: '/bookmarks', desc: 'Disparado na criação de bookmark', dataFields: 'id, url, title, tags, created_at' },
+                { event: 'bookmark.updated', method: 'PUT', path: '/bookmarks/{id}', desc: 'Disparado na atualização de bookmark', dataFields: 'id, url, title, tags, created_at, updated_at' },
+                { event: 'bookmark.deleted', method: 'DELETE', path: '/bookmarks/{id}', desc: 'Disparado na exclusão de bookmark', dataFields: 'id (apenas o ID do bookmark removido)' },
+                { event: 'bookmark.tag_added', method: 'POST', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao anexar tag a bookmark', dataFields: 'bookmark_id, tag_id, tag_name' },
+                { event: 'bookmark.tag_removed', method: 'DELETE', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao remover tag de bookmark', dataFields: 'bookmark_id, tag_id' },
               ].map((item) => (
                 <div key={item.event} className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
                   <div className="flex items-start gap-3">
                     <code className="font-mono text-green-600 dark:text-green-400 mt-0.5">{item.event}</code>
                     <div>
-                      <p className="text-slate-600 dark:text-slate-300 text-sm">{item.desc}</p>
+                      <p className="text-slate-600 dark:text-slate-300 text-sm">
+                        {item.desc} via{' '}
+                        <code className="font-mono text-slate-200 bg-slate-800 px-1.5 py-0.5 rounded ml-1">
+                          {item.method} {item.path}
+                        </code>
+                      </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                         <strong>Campos em data:</strong> {item.dataFields}
                       </p>
