@@ -43,10 +43,10 @@ export default function Docs() {
               <h3 className="font-semibold text-slate-900 dark:text-white mb-2">API Keys (Machine-to-Machine)</h3>
               <p className="text-slate-600 dark:text-slate-300 mb-3">
                 Para integrações servidor-a-servidor, gere API Keys no dashboard. As chaves são exibidas
-                apenas uma vez na criação e armazenadas com hash SHA-256.
+                apenas uma vez na criação e armazenadas com hash bcrypt.
               </p>
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
-{`Authorization: Bearer nuntix_live_<key_id>.<secret>`}
+{`X-API-Key: nuntix_live_<sua_chave>`}
               </pre>
             </div>
 
@@ -58,6 +58,58 @@ export default function Docs() {
                 <li>Reutilização de refresh token revoga todas as sessões do usuário (RFC 9700)</li>
                 <li>API Keys têm prefixo <code>nuntix_live_</code> para detecção por secret scanners</li>
               </ul>
+            </div>
+
+            {/* Auth Matrix */}
+            <div className="mt-6">
+              <h3 className="font-semibold text-slate-900 dark:text-white mb-3">Matriz de Autenticação por Recurso</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-700">
+                      <th className="pb-3 font-semibold text-slate-900 dark:text-white">Recurso</th>
+                      <th className="pb-3 font-semibold text-slate-900 dark:text-white">JWT Bearer</th>
+                      <th className="pb-3 font-semibold text-slate-900 dark:text-white">X-API-Key</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/bookmarks*</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/tags*</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/me</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/api-keys*</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-red-600 dark:text-red-400">✗</td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/webhooks/*</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-red-600 dark:text-red-400">✗</td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/billing/*</td>
+                      <td className="py-3 text-green-600 dark:text-green-400">✓</td>
+                      <td className="py-3 text-red-600 dark:text-red-400">✗</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
+                Endpoints de gerenciamento de chaves, webhooks e faturamento exigem JWT Bearer (sessão de usuário).
+                Endpoints de dados (bookmarks, tags, perfil) aceitam ambos os métodos.
+              </p>
             </div>
           </div>
         </section>
@@ -187,15 +239,52 @@ export default function Docs() {
 
           <div className="space-y-6">
             {[
-              { method: 'POST', path: '/api/webhooks/endpoints', desc: 'Criar endpoint de webhook', auth: true },
-              { method: 'GET', path: '/api/webhooks/endpoints', desc: 'Listar endpoints de webhook', auth: true },
-              { method: 'GET', path: '/api/webhooks/endpoints/{id}', desc: 'Obter detalhes do endpoint', auth: true },
-              { method: 'DELETE', path: '/api/webhooks/endpoints/{id}', desc: 'Excluir endpoint de webhook', auth: true },
-              { method: 'GET', path: '/api/webhooks/deliveries', desc: 'Listar entregas (filtro por endpoint)', auth: true },
-              { method: 'POST', path: '/api/webhooks/deliveries/{id}/retry', desc: 'Reenviar entrega falhada', auth: true },
+              { method: 'POST', path: '/webhooks/endpoints', desc: 'Criar endpoint de webhook', auth: true },
+              { method: 'GET', path: '/webhooks/endpoints', desc: 'Listar endpoints de webhook', auth: true },
+              { method: 'GET', path: '/webhooks/endpoints/{id}', desc: 'Obter detalhes do endpoint', auth: true },
+              { method: 'DELETE', path: '/webhooks/endpoints/{id}', desc: 'Excluir endpoint de webhook', auth: true },
+              { method: 'GET', path: '/webhooks/deliveries', desc: 'Listar entregas (filtro por endpoint)', auth: true },
+              { method: 'POST', path: '/webhooks/deliveries/{id}/retry', desc: 'Reenviar entrega falhada', auth: true },
             ].map((endpoint) => (
               <EndpointCard key={`${endpoint.method}-${endpoint.path}`} {...endpoint} />
             ))}
+          </div>
+
+          {/* Webhook Events & Payload */}
+          <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-700">
+            <h3 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Eventos e Payload</h3>
+            <p className="text-slate-600 dark:text-slate-300 mb-4">
+              Atualmente, a API publica o seguinte evento via webhooks:
+            </p>
+            <div className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700 mb-6">
+              <code className="font-mono text-green-600 dark:text-green-400">push</code>
+              <span className="ml-2 text-slate-600 dark:text-slate-300">— Disparado na criação de bookmark via <code className="font-mono">POST /bookmarks</code></span>
+            </div>
+
+            <h4 className="font-semibold text-slate-900 dark:text-white mb-3">Exemplo de Payload JSON</h4>
+            <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
+{`{
+  "id": "uuid-do-evento",
+  "type": "push",
+  "user_id": "uuid-do-usuario",
+  "occurred_at": "2026-12-06T15:11:18Z",
+  "data": {
+    "id": "uuid-do-bookmark",
+    "url": "https://example.com",
+    "title": "Exemplo"
+  }
+}`}
+            </pre>
+
+            <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-800">
+              <h4 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">Headers de Entrega</h4>
+              <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1 list-disc list-inside">
+                <li><code className="font-mono">X-Nuntix-Event</code>: tipo do evento (ex: <code>push</code>)</li>
+                <li><code className="font-mono">X-Nuntix-Delivery</code>: UUID único da entrega</li>
+                <li><code className="font-mono">X-Nuntix-Signature</code>: HMAC-SHA256 do payload para verificação</li>
+                <li><code className="font-mono">User-Agent</code>: <code>Nuntix-Webhooks/1.0</code></li>
+              </ul>
+            </div>
           </div>
         </section>
 
@@ -269,10 +358,14 @@ export default function Docs() {
             <h3 className="font-semibold text-slate-900 dark:text-white mb-2">Formato de Erro</h3>
             <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {lb}
-  "message": "Descrição legível do erro",
-  "code": "ERROR_CODE"  // opcional, para tratamento programático
+  "error": "unauthorized"
 {rb}
             </pre>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+              A API retorna um objeto simples com o campo <code className="font-mono">error</code> contendo
+              o código do erro (ex: <code>unauthorized</code>, <code>forbidden</code>, <code>not_found</code>,
+              <code>validation_error</code>, <code>rate_limited</code>, <code>internal_error</code>).
+            </p>
           </div>
         </section>
 
@@ -310,6 +403,14 @@ export default function Docs() {
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-3">Listar Bookmarks com Paginação</h3>
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {listBookmarksExample()}
+              </pre>
+            </div>
+
+            {/* GET /me with API Key */}
+            <div>
+              <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-3">Verificar API Key (GET /me)</h3>
+              <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
+{getMeApiKeyExample()}
               </pre>
             </div>
 
@@ -374,8 +475,8 @@ Response:
 function createBookmarkApiKeyExample(): string {
   return `curl -X POST https://api.nuntix.com.br/bookmarks \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer nuntix_live_abc123.xyz789" \
-  -d '{"url": "https://example.com"}'`;
+  -H "X-API-Key: nuntix_live_abc123xyz789" \
+  -d '{"url": "https://example.com", "title": "Exemplo"}'`;
 }
 
 function listBookmarksExample(): string {
@@ -414,6 +515,19 @@ Response:
   "refresh_token": "novo_refresh_token",
   "token_type": "Bearer",
   "expires_in": 900
+}`;
+}
+
+function getMeApiKeyExample(): string {
+  return `curl -X GET https://api.nuntix.com.br/me \
+  -H "X-API-Key: nuntix_live_abc123xyz789"
+
+Response:
+{
+  "id": "uuid-do-usuario",
+  "email": "user@example.com",
+  "plan": "pro",
+  "created_at": "2024-01-15T10:30:00Z"
 }`;
 }
 
