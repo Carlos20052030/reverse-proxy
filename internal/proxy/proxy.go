@@ -35,7 +35,7 @@ func DefaultCORSConfig() *CORSConfig {
 			"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS",
 		},
 		AllowedHeaders: []string{
-			"Authorization", "Content-Type", "X-Requested-With",
+			"Authorization", "Content-Type", "X-Requested-With", "X-API-Key",
 		},
 		ExposedHeaders: []string{
 			"Content-Length", "Content-Type",

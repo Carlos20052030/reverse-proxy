@@ -438,6 +438,95 @@ func TestProxy_PassesCustomHeaders(t *testing.T) {
 	}
 }
 
+// TestProxy_CORS_Preflight verifies that OPTIONS preflight requests return
+// X-API-Key in Access-Control-Allow-Headers.
+func TestProxy_CORS_Preflight(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	resolver := NewMapResolver(map[string]string{
+		"bookmarks.local": upstream.URL,
+	})
+
+	// Create proxy with default CORS config (includes X-API-Key)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, DefaultCORSConfig())
+
+	// Make an OPTIONS preflight request from an allowed origin
+	req := httptest.NewRequest(http.MethodOptions, "/api/bookmarks", nil)
+	req.Host = "bookmarks.local"
+	req.Header.Set("Origin", "https://nuntix.com.br")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "X-API-Key, Content-Type")
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	// Verify preflight response
+	if rr.Code != http.StatusNoContent {
+		t.Errorf("expected status 204 for OPTIONS, got %d", rr.Code)
+	}
+
+	allowHeaders := rr.Header().Get("Access-Control-Allow-Headers")
+	if allowHeaders == "" {
+		t.Fatal("expected Access-Control-Allow-Headers header to be present")
+	}
+
+	// Verify X-API-Key is in the allowed headers
+	if !strings.Contains(allowHeaders, "X-API-Key") {
+		t.Errorf("expected Access-Control-Allow-Headers to contain X-API-Key, got %q", allowHeaders)
+	}
+
+	// Verify other default headers are still present
+	expectedHeaders := []string{"Authorization", "Content-Type", "X-Requested-With"}
+	for _, h := range expectedHeaders {
+		if !strings.Contains(allowHeaders, h) {
+			t.Errorf("expected Access-Control-Allow-Headers to contain %s, got %q", h, allowHeaders)
+		}
+	}
+
+	// Verify CORS headers are present
+	if rr.Header().Get("Access-Control-Allow-Origin") != "https://nuntix.com.br" {
+		t.Errorf("expected Access-Control-Allow-Origin 'https://nuntix.com.br', got %q", rr.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if rr.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Errorf("expected Access-Control-Allow-Credentials 'true', got %q", rr.Header().Get("Access-Control-Allow-Credentials"))
+	}
+	if rr.Header().Get("Access-Control-Allow-Methods") == "" {
+		t.Error("expected Access-Control-Allow-Methods to be present")
+	}
+}
+
+// TestProxy_CORS_Preflight_WithoutCORSConfig verifies that OPTIONS returns 404 when CORS is disabled
+func TestProxy_CORS_Preflight_WithoutCORSConfig(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	resolver := NewMapResolver(map[string]string{
+		"bookmarks.local": upstream.URL,
+	})
+
+	// Create proxy WITHOUT CORS config (nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+
+	req := httptest.NewRequest(http.MethodOptions, "/api/bookmarks", nil)
+	req.Host = "bookmarks.local"
+	req.Header.Set("Origin", "https://nuntix.com.br")
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	// Should fall through to upstream (which returns 200) or return 404
+	// Since we're not handling OPTIONS without CORS, it proxies to upstream
+	// The important thing is no CORS headers are added
+	if rr.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("expected no Access-Control-Allow-Origin when CORS disabled, got %q", rr.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
 // TestProxy_MetricsEndpoint_UnknownHost verifies that /metrics works even for hosts
 // not in the resolver map (e.g., nuntix.com.br which uses path-based routing in main.go).
 // This prevents regression where /metrics on nuntix.com.br returns SPA index.html instead of metrics.

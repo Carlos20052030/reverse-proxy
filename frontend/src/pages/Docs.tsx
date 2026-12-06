@@ -164,8 +164,8 @@ export default function Docs() {
           <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-800">
             <h3 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">Headers de Resposta</h3>
             <p className="text-sm text-blue-800 dark:text-blue-200">
-              Quando o rate limit é excedido, a API retorna <code className="font-mono">429 Too Many Requests</code>
-              com headers <code className="font-mono">Retry-After</code> (segundos) e <code className="font-mono">X-RateLimit-Reset</code> (timestamp Unix).
+              Quando o rate limit é excedido, a API retorna <code className="font-mono">429 Too Many Requests</code> com
+              headers <code className="font-mono">Retry-After</code> (segundos) e <code className="font-mono">X-RateLimit-Reset</code> (timestamp Unix).
             </p>
           </div>
         </section>
@@ -363,7 +363,7 @@ export default function Docs() {
             </pre>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
               A API retorna um objeto simples com o campo <code className="font-mono">error</code> contendo
-              o código do erro (ex: <code>unauthorized</code>, <code>forbidden</code>, <code>not_found</code>,
+              o código do erro (ex: <code>unauthorized</code>, <code>forbidden</code>, <code>not_found</code>,{' '}
               <code>validation_error</code>, <code>rate_limited</code>, <code>internal_error</code>).
             </p>
           </div>
@@ -524,10 +524,7 @@ function getMeApiKeyExample(): string {
 
 Response:
 {
-  "id": "uuid-do-usuario",
-  "email": "user@example.com",
-  "plan": "pro",
-  "created_at": "2024-01-15T10:30:00Z"
+  "user_id": "a46f46f8-bc5a-4992-ab28-bb6302c49a70"
 }`;
 }
 
