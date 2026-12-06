@@ -208,7 +208,7 @@ export default function Billing() {
             )}
 
             <div className="mb-8">
-                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Billing & Usage</h1>
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Faturamento e Uso</h1>
             </div>
 
             {error && (

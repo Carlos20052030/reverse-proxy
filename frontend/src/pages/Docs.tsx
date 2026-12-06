@@ -254,14 +254,35 @@ export default function Docs() {
           <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-700">
             <h3 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Eventos e Payload</h3>
             <p className="text-slate-600 dark:text-slate-300 mb-4">
-              Atualmente, a API publica o seguinte evento via webhooks:
+              A API publica os seguintes eventos do ciclo de vida dos bookmarks via webhooks:
             </p>
-            <div className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700 mb-6">
-              <code className="font-mono text-green-600 dark:text-green-400">push</code>
-              <span className="ml-2 text-slate-600 dark:text-slate-300">— Disparado na criação de bookmark via <code className="font-mono">POST /bookmarks</code></span>
+
+            <div className="space-y-4 mb-6">
+              {[
+                { event: 'push', desc: 'Disparado na criação de bookmark via <code className="font-mono">POST /bookmarks</code>', dataFields: 'id, url, title, tags, created_at' },
+                { event: 'bookmark.updated', desc: 'Disparado na atualização de bookmark via <code className="font-mono">PUT /bookmarks/{id}</code>', dataFields: 'id, url, title, tags, created_at, updated_at' },
+                { event: 'bookmark.deleted', desc: 'Disparado na exclusão de bookmark via <code className="font-mono">DELETE /bookmarks/{id}</code>', dataFields: 'id (apenas o ID do bookmark removido)' },
+                { event: 'bookmark.tag_added', desc: 'Disparado ao anexar tag a bookmark via <code className="font-mono">POST /bookmarks/{id}/tags/{tagID}</code>', dataFields: 'bookmark_id, tag_id, tag_name' },
+                { event: 'bookmark.tag_removed', desc: 'Disparado ao remover tag de bookmark via <code className="font-mono">DELETE /bookmarks/{id}/tags/{tagID}</code>', dataFields: 'bookmark_id, tag_id, tag_name' },
+              ].map((item) => (
+                <div key={item.event} className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-start gap-3">
+                    <code className="font-mono text-green-600 dark:text-green-400 mt-0.5">{item.event}</code>
+                    <div>
+                      <p className="text-slate-600 dark:text-slate-300 text-sm">{item.desc}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        <strong>Campos em data:</strong> {item.dataFields}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
 
             <h4 className="font-semibold text-slate-900 dark:text-white mb-3">Exemplo de Payload JSON</h4>
+            <p className="text-sm text-slate-600 dark:text-slate-400 mb-2">
+              O payload base é consistente; o conteúdo de <code className="font-mono">data</code> varia conforme o evento:
+            </p>
             <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`{
   "id": "uuid-do-evento",
@@ -271,7 +292,9 @@ export default function Docs() {
   "data": {
     "id": "uuid-do-bookmark",
     "url": "https://example.com",
-    "title": "Exemplo"
+    "title": "Exemplo",
+    "tags": ["tag1", "tag2"],
+    "created_at": "2026-12-06T15:11:18Z"
   }
 }`}
             </pre>
@@ -279,10 +302,89 @@ export default function Docs() {
             <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-800">
               <h4 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">Headers de Entrega</h4>
               <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1 list-disc list-inside">
-                <li><code className="font-mono">X-Nuntix-Event</code>: tipo do evento (ex: <code>push</code>)</li>
+                <li><code className="font-mono">X-Nuntix-Event</code>: tipo do evento (ex: <code>push</code>, <code>bookmark.updated</code>)</li>
                 <li><code className="font-mono">X-Nuntix-Delivery</code>: UUID único da entrega</li>
                 <li><code className="font-mono">X-Nuntix-Signature</code>: HMAC-SHA256 do payload para verificação</li>
                 <li><code className="font-mono">User-Agent</code>: <code>Nuntix-Webhooks/1.0</code></li>
+              </ul>
+            </div>
+
+            <h4 className="font-semibold text-slate-900 dark:text-white mt-6 mb-3">Verificação de Assinatura HMAC-SHA256</h4>
+            <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
+              Para garantir a autenticidade das entregas, valide o header <code className="font-mono">X-Nuntix-Signature</code> usando o secret configurado no endpoint:
+            </p>
+
+            <div className="mb-6">
+              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Node.js (Express)</h5>
+              <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
+{`const crypto = require('crypto');
+
+function verifySignature(req, res, next) {
+  const signature = req.headers['x-nuntix-signature'];
+  const secret = process.env.WEBHOOK_SECRET; // Seu secret do endpoint
+
+  if (!signature || !secret) {
+    return res.status(401).send('Missing signature or secret');
+  }
+
+  // O payload bruto (raw body) é necessário para HMAC
+  const payload = JSON.stringify(req.body);
+  const expectedSignature = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('hex');
+
+  // Comparação em tempo constante para evitar timing attacks
+  if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
+    return res.status(401).send('Invalid signature');
+  }
+
+  next();
+}
+
+// Uso: app.post('/webhook', verifySignature, express.json(), handler);
+`}
+              </pre>
+            </div>
+
+            <div className="mb-6">
+              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Python (FastAPI/Flask)</h5>
+              <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
+{`import hmac
+import hashlib
+from fastapi import Request, HTTPException
+
+WEBHOOK_SECRET = "seu-secret-do-endpoint"
+
+async def verify_signature(request: Request):
+    signature = request.headers.get("X-Nuntix-Signature")
+    if not signature:
+        raise HTTPException(status_code=401, detail="Missing signature")
+
+    body = await request.body()
+    expected_signature = hmac.new(
+        WEBHOOK_SECRET.encode(),
+        body,
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(signature, expected_signature):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+
+# Uso: @app.post("/webhook")
+# async def webhook(request: Request, _: None = Depends(verify_signature)):
+#     ...
+`}
+              </pre>
+            </div>
+
+            <div className="p-4 bg-amber-50 dark:bg-amber-900/30 rounded-lg border border-amber-200 dark:border-amber-800">
+              <h5 className="font-semibold text-amber-900 dark:text-amber-100 mb-2">Importante</h5>
+              <ul className="text-sm text-amber-800 dark:text-amber-200 space-y-1 list-disc list-inside">
+                <li>Use o <strong>corpo bruto (raw body)</strong> da requisição para calcular o HMAC, não o JSON parseado</li>
+                <li>Configure o middleware para capturar o <code className="font-mono">raw body</code> antes do parser JSON</li>
+                <li>Use comparação em tempo constante (<code className="font-mono">crypto.timingSafeEqual</code> / <code className="font-mono">hmac.compare_digest</code>) para evitar timing attacks</li>
+                <li>O secret é configurado na criação do endpoint via <code className="font-mono">POST /webhooks/endpoints</code></li>
               </ul>
             </div>
           </div>

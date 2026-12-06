@@ -21,7 +21,7 @@ export default function Webhooks() {
     const [showModal, setShowModal] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [newUrl, setNewUrl] = useState('');
-    const [newEvents, setNewEvents] = useState('push,pull_request');
+    const [newEvents, setNewEvents] = useState('push,bookmark.updated,bookmark.deleted,bookmark.tag_added,bookmark.tag_removed');
     const [newSecret, setNewSecret] = useState('');
 
     // Delivery history modal state
@@ -82,7 +82,7 @@ export default function Webhooks() {
 
             setShowModal(false);
             setNewUrl('');
-            setNewEvents('push,pull_request');
+            setNewEvents('push,bookmark.updated,bookmark.deleted,bookmark.tag_added,bookmark.tag_removed');
             setNewSecret('');
         } catch (err) {
             // Ensure ANY error is displayed on screen
@@ -301,11 +301,11 @@ export default function Webhooks() {
                                             required
                                             value={newEvents}
                                             onChange={(e) => setNewEvents(e.target.value)}
-                                            placeholder="push, pull_request, deployment"
+                                            placeholder="push, bookmark.updated, bookmark.deleted, bookmark.tag_added, bookmark.tag_removed"
                                             className="w-full px-4 py-2 border border-slate-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-700 dark:border-slate-600 dark:text-white dark:placeholder-slate-400"
                                         />
                                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                            Ex: push, pull_request, release, deployment
+                                            Ex: push, bookmark.updated, bookmark.deleted, bookmark.tag_added, bookmark.tag_removed
                                         </p>
                                     </div>
 

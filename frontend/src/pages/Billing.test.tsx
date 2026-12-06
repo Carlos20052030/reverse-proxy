@@ -155,7 +155,7 @@ describe('Billing Page - Loading & Display', () => {
         mockFetchSuccess(mockUsageData);
         renderWithRouter();
 
-        expect(screen.getByText('Billing & Usage')).toBeInTheDocument();
+        expect(screen.getByText('Faturamento e Uso')).toBeInTheDocument();
     });
 
     it('shows loading state initially', () => {
