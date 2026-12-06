@@ -500,7 +500,7 @@ Response:
   "period_end": "2024-12-31T23:59:59Z",
   "subscription_ends_at": "2024-12-31T23:59:59Z",
   "requests": { "used": 50000, "limit": 1000000 },
-  "webhooks": { "used": 25, "limit": 100 }
+  "webhooks": { "used": 25, "limit": 50 }
 }`;
 }
 
