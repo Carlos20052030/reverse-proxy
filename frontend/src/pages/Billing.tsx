@@ -202,51 +202,51 @@ export default function Billing() {
     return (
         <>
             {toast && (
-                <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700' : 'bg-red-50 border border-red-200 text-red-700'}`} role="alert">
+                <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`} role="alert">
                     {toast.message}
                 </div>
             )}
 
             <div className="mb-8">
-                <h1 className="text-2xl font-bold text-slate-900">Billing & Usage</h1>
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Billing & Usage</h1>
             </div>
 
             {error && (
-                <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700" role="alert">
+                <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300" role="alert">
                     Erro ao carregar faturamento: {error}
                 </div>
             )}
 
             {upgradeError && (
-                <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700" role="alert">
+                <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300" role="alert">
                     Erro ao criar sessão de checkout: {upgradeError}
                 </div>
             )}
 
             {loading ? (
-                <p className="text-slate-500">Carregando informações de faturamento...</p>
+                <p className="text-slate-500 dark:text-slate-400">Carregando informações de faturamento...</p>
             ) : usage ? (
                 <>
-                    <div className="bg-white rounded-xl shadow-sm p-6 mb-8 border border-slate-200">
-                        <h2 className="text-lg font-semibold text-slate-800 mb-4">Plano Atual</h2>
+                    <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-6 mb-8 border border-slate-200 dark:border-slate-700">
+                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Plano Atual</h2>
                         <div className="flex items-center gap-4">
                             <div className="flex-1">
                                 <div className="flex items-center gap-2">
-                                    <span className="text-sm font-medium text-slate-500">Plano:</span>
+                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Plano:</span>
                                     <span className={`text-lg font-semibold ${
-                                        usage.plan === 'pro' ? 'text-green-700' : 'text-slate-900'
+                                        usage.plan === 'pro' ? 'text-green-600 dark:text-green-400' : 'text-slate-900 dark:text-white'
                                     }`}>
                                         {usage.plan === 'pro' ? 'Pro' : 'Free'}
                                     </span>
                                 </div>
-                                <p className="text-sm text-slate-500 mt-1">
+                                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                     <span>Fim do período:</span>
                                     <span> {formatDate(usage.subscription_ends_at)}</span>
                                 </p>
                             </div>
                             <div className="flex items-center gap-4 flex-wrap">
-                                    <span className="text-sm font-medium text-slate-500">Upgrade para:</span>
-                                    <span className="px-3 py-1 bg-indigo-100 text-indigo-700 font-medium rounded-full text-sm">
+                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Upgrade para:</span>
+                                    <span className="px-3 py-1 bg-indigo-100 text-indigo-700 font-medium rounded-full text-sm dark:bg-indigo-900/30 dark:text-indigo-300">
                                         Pro
                                     </span>
                                     <button
@@ -272,15 +272,15 @@ export default function Billing() {
 
                     <div className="grid gap-6 md:grid-cols-2">
                         {/* Requests Usage */}
-                        <div className="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
-                            <h3 className="text-lg font-semibold text-slate-800 mb-4">Requisições</h3>
+                        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-6 border border-slate-200 dark:border-slate-700">
+                            <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Requisições</h3>
                             <div className="mb-2 flex justify-between text-sm">
-                                <span className="text-slate-500">Usado</span>
-                                <span className="font-medium text-slate-900">
+                                <span className="text-slate-500 dark:text-slate-400">Usado</span>
+                                <span className="font-medium text-slate-900 dark:text-white">
                                     {formatNumber(usage.requests.used)} / {formatNumber(usage.requests.limit)}
                                 </span>
                             </div>
-                            <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                                 <div
                                     role="progressbar"
                                     aria-label="Requisições"
@@ -294,15 +294,15 @@ export default function Billing() {
                         </div>
 
                         {/* Webhooks Usage */}
-                        <div className="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
-                            <h3 className="text-lg font-semibold text-slate-800 mb-4">Webhooks</h3>
+                        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-6 border border-slate-200 dark:border-slate-700">
+                            <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Webhooks</h3>
                             <div className="mb-2 flex justify-between text-sm">
-                                <span className="text-slate-500">Usado</span>
-                                <span className="font-medium text-slate-900">
+                                <span className="text-slate-500 dark:text-slate-400">Usado</span>
+                                <span className="font-medium text-slate-900 dark:text-white">
                                     {formatNumber(usage.webhooks.used)} / {formatNumber(usage.webhooks.limit)}
                                 </span>
                             </div>
-                            <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                                 <div
                                     role="progressbar"
                                     aria-label="Webhooks"
@@ -317,7 +317,7 @@ export default function Billing() {
                     </div>
                 </>
             ) : (
-                <p className="text-slate-500">Nenhuma informação de faturamento disponível.</p>
+                <p className="text-slate-500 dark:text-slate-400">Nenhuma informação de faturamento disponível.</p>
             )}
         </>
     );

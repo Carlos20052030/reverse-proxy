@@ -113,7 +113,7 @@ export default function ApiKeys() {
 
     // Render toast if present
     const toastElement = toast ? (
-        <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700' : 'bg-red-50 border border-red-200 text-red-700'}`} role="alert">
+        <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`} role="alert">
             {toast.message}
         </div>
     ) : null;
@@ -123,15 +123,15 @@ export default function ApiKeys() {
         <div className="fixed inset-0 z-50 overflow-y-auto">
             <div className="flex min-h-full items-center justify-center p-4">
                 <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" aria-hidden="true"></div>
-                <div className="relative w-full max-w-md bg-white rounded-xl shadow-xl p-6 border border-slate-200">
-                    <h3 className="text-lg font-semibold text-slate-900 mb-2">Confirmar revogação</h3>
-                    <p className="text-slate-600 mb-6">
+                <div className="relative w-full max-w-md bg-white dark:bg-slate-800 rounded-xl shadow-xl p-6 border border-slate-200 dark:border-slate-700">
+                    <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">Confirmar revogação</h3>
+                    <p className="text-slate-600 dark:text-slate-400 mb-6">
                         Tem certeza que deseja revogar esta chave? Aplicações usando esta chave pararão de funcionar imediatamente.
                     </p>
                     <div className="flex justify-end gap-3">
                         <button
                             onClick={handleCancelRevoke}
-                            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded-md hover:bg-slate-200 transition-colors"
+                            className="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded-md hover:bg-slate-200 transition-colors dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
                         >
                             Cancelar
                         </button>
@@ -150,13 +150,13 @@ export default function ApiKeys() {
 
     // Render new key success message if present
     const newKeyElement = newRawKey ? (
-        <div className="bg-green-50 border-l-4 border-green-500 p-4 mb-8 rounded-md">
+        <div className="bg-green-50 border-l-4 border-green-500 p-4 mb-8 rounded-md dark:bg-green-900/20 dark:border-green-800">
             <div className="flex">
                 <div className="ml-3">
-                    <h3 className="text-sm font-medium text-green-800">API Key criada com sucesso!</h3>
-                    <div className="mt-2 text-sm text-green-700">
-                        <p>Copie esta chave agora. Ela nao sera mostrada novamente.</p>
-                        <code className="block mt-2 p-2 bg-green-100 rounded text-slate-800 font-mono break-all">
+                    <h3 className="text-sm font-medium text-green-800 dark:text-green-300">API Key criada com sucesso!</h3>
+                    <div className="mt-2 text-sm text-green-700 dark:text-green-300">
+                        <p>Copie esta chave agora. Ela não será mostrada novamente.</p>
+                        <code className="block mt-2 p-2 bg-green-100 rounded text-slate-800 font-mono break-all dark:bg-green-900/30 dark:text-green-100">
                             {newRawKey}
                         </code>
                     </div>
@@ -167,12 +167,12 @@ export default function ApiKeys() {
 
     // Render create key form
     const createKeyForm = (
-        <div className="bg-white rounded-xl shadow-sm p-6 mb-8 border border-slate-200">
-            <h2 className="text-lg font-semibold text-slate-800 mb-4">Gerar Nova API Key</h2>
+        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-6 mb-8 border border-slate-200 dark:border-slate-700">
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Gerar Nova API Key</h2>
             <form onSubmit={handleCreate} className="flex flex-col sm:flex-row gap-4">
                 <input
                     type="text" placeholder="Nome da chave (ex: Produção, Staging)" value={name} onChange={(e) => setName(e.target.value)} required
-                    className="flex-1 px-4 py-2 border border-slate-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+                    className="flex-1 px-4 py-2 border border-slate-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-700 dark:border-slate-600 dark:text-white dark:placeholder-slate-400"
                 />
                 <button type="submit" className="px-6 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 transition-colors">
                     Gerar Chave
@@ -183,30 +183,30 @@ export default function ApiKeys() {
 
     // Render keys list
     const keysList = loading ? (
-        <p className="text-slate-500">Carregando...</p>
+        <p className="text-slate-500 dark:text-slate-400">Carregando...</p>
     ) : (
         <div className="grid gap-4">
             {keys.map((k) => (
-                <div key={k.id} className={`bg-white p-5 rounded-lg shadow-sm border ${k.revoked_at ? 'border-slate-300 opacity-60' : 'border-slate-200'} flex justify-between items-center`}>
+                <div key={k.id} className={`bg-white dark:bg-slate-800 p-5 rounded-lg shadow-sm border ${k.revoked_at ? 'border-slate-300 opacity-60 dark:border-slate-600' : 'border-slate-200 dark:border-slate-700'} flex justify-between items-center`}>
                     <div>
-                        <h3 className="font-semibold text-slate-900">{k.name}</h3>
-                        <p className="text-sm text-slate-500 mt-1">
-                            Prefixo: <code className="bg-slate-100 px-1 rounded">{k.key_prefix}...</code>
+                        <h3 className="font-semibold text-slate-900 dark:text-white">{k.name}</h3>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                            Prefixo: <code className="bg-slate-100 px-1 rounded dark:bg-slate-700 dark:text-slate-200">{k.key_prefix}...</code>
                         </p>
-                        <p className="text-xs text-slate-400 mt-1">
+                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
                             Criada em: {new Date(k.created_at).toLocaleString()}
                         </p>
-                        {k.revoked_at && <p className="text-xs text-red-500 mt-1 font-semibold">Revogada em: {new Date(k.revoked_at).toLocaleString()}</p>}
+                        {k.revoked_at && <p className="text-xs text-red-500 dark:text-red-400 mt-1 font-semibold">Revogada em: {new Date(k.revoked_at).toLocaleString()}</p>}
                     </div>
                     {!k.revoked_at && (
-                        <button onClick={() => handleRevoke(k.id)} className="px-4 py-2 bg-red-50 text-red-600 font-medium rounded-md hover:bg-red-100 transition-colors">
+                        <button onClick={() => handleRevoke(k.id)} className="px-4 py-2 bg-red-50 text-red-600 font-medium rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30">
                             Revogar
                         </button>
                     )}
                 </div>
             ))}
             {keys.length === 0 && (
-                <p className="text-slate-500 text-center py-8">Nenhuma API Key encontrada.</p>
+                <p className="text-slate-500 dark:text-slate-400 text-center py-8">Nenhuma API Key encontrada.</p>
             )}
         </div>
     );
@@ -217,7 +217,7 @@ export default function ApiKeys() {
             {modalElement}
             {newKeyElement}
             {createKeyForm}
-            <h2 className="text-xl font-semibold text-slate-800 mb-4">Suas Chaves</h2>
+            <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Suas Chaves</h2>
             {keysList}
         </div>
     );
