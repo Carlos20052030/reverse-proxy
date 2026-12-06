@@ -13,11 +13,11 @@ export default function Docs() {
 
       <div className="max-w-4xl mx-auto space-y-12">
         {/* Header */}
-        <header className="text-center py-12">
-          <h1 className="text-4xl font-bold text-slate-900 dark:text-white mb-4" style={{ color: '#0f172a' }}>
+        <header className="text-center py-12 bg-slate-950 dark:bg-gray-900 rounded-xl border border-slate-700 dark:border-gray-700">
+          <h1 className="text-4xl font-bold text-white mb-4">
             Documentação da API
           </h1>
-          <p className="text-lg text-slate-600 dark:text-slate-300 max-w-2xl mx-auto" style={{ color: '#475569' }}>
+          <p className="text-lg text-slate-300 max-w-2xl mx-auto">
             Bem-vindo à documentação da API Nuntix. Aqui você encontra tudo o que precisa para integrar
             com nossa API de gerenciamento de bookmarks, API Keys e Webhooks.
           </p>
@@ -327,22 +327,34 @@ function verifySignature(req, res, next) {
     return res.status(401).send('Missing signature or secret');
   }
 
-  // O payload bruto (raw body) é necessário para HMAC
-  const payload = JSON.stringify(req.body);
+  // O payload bruto (raw body) é capturado via verify no express.json()
+  const payload = req.rawBody;
+  if (!payload) {
+    return res.status(400).send('Raw body not available - configure express.json({ verify })');
+  }
+
   const expectedSignature = crypto
     .createHmac('sha256', secret)
     .update(payload)
     .digest('hex');
 
-  // Comparação em tempo constante para evitar timing attacks
-  if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSignature);
+
+  // Valida comprimento antes de timingSafeEqual para evitar exceção
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
     return res.status(401).send('Invalid signature');
   }
 
   next();
 }
 
-// Uso: app.post('/webhook', verifySignature, express.json(), handler);
+// Configuração: capture rawBody ANTES do parser JSON
+app.use(express.json({
+  verify: (req, _res, buf) => { req.rawBody = buf; }
+}));
+
+// Uso: app.post('/webhook', verifySignature, handler);
 `}
               </pre>
             </div>
