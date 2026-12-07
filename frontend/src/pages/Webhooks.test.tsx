@@ -266,10 +266,18 @@ describe('Webhooks Page - Interactions', () => {
         const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
         await userEvent.click(newWebhookButton);
 
-        expect(screen.getByRole('dialog', { name: 'Criar Novo Webhook' })).toBeInTheDocument();
-        expect(screen.getByLabelText('URL do Endpoint *')).toBeInTheDocument();
-        expect(screen.getByLabelText('Eventos (separados por vírgula) *')).toBeInTheDocument();
-        expect(screen.getByLabelText('Secret (opcional)')).toBeInTheDocument();
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        expect(modal).toBeInTheDocument();
+        expect(modalContent.getByLabelText('URL do Endpoint *')).toBeInTheDocument();
+        expect(modalContent.getByLabelText('Secret (opcional)')).toBeInTheDocument();
+        // Check that checkboxes are rendered for all events (accessible name includes description)
+        expect(modalContent.getByRole('checkbox', { name: /push/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.updated/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.deleted/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag_added/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag_removed/ })).toBeInTheDocument();
     });
 
     it('closes modal when Cancel button is clicked', async () => {
@@ -314,21 +322,34 @@ describe('Webhooks Page - Interactions', () => {
         const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
         await userEvent.click(newWebhookButton);
 
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
         // Fill form - clear fields first since they have default values
-        await userEvent.clear(screen.getByLabelText('URL do Endpoint *'));
-        await userEvent.type(screen.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
+        await userEvent.clear(modalContent.getByLabelText('URL do Endpoint *'));
+        await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
 
-        await userEvent.clear(screen.getByLabelText('Eventos (separados por vírgula) *'));
-        await userEvent.type(screen.getByLabelText('Eventos (separados por vírgula) *'), 'push, release');
+        // Uncheck all events first (they're all checked by default), then check only push and release
+        // Since the events are checkboxes, we need to uncheck the ones we don't want
+        const bookmarkUpdatedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.updated/ }) as HTMLInputElement;
+        const bookmarkDeletedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.deleted/ }) as HTMLInputElement;
+        const tagAddedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag_added/ }) as HTMLInputElement;
+        const tagRemovedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag_removed/ }) as HTMLInputElement;
 
-        await userEvent.clear(screen.getByLabelText('Secret (opcional)'));
-        await userEvent.type(screen.getByLabelText('Secret (opcional)'), 'mysecret');
+        // By default all are checked, so uncheck the ones we don't want
+        if (bookmarkUpdatedCheckbox.checked) await userEvent.click(bookmarkUpdatedCheckbox);
+        if (bookmarkDeletedCheckbox.checked) await userEvent.click(bookmarkDeletedCheckbox);
+        if (tagAddedCheckbox.checked) await userEvent.click(tagAddedCheckbox);
+        if (tagRemovedCheckbox.checked) await userEvent.click(tagRemovedCheckbox);
+
+        await userEvent.clear(modalContent.getByLabelText('Secret (opcional)'));
+        await userEvent.type(modalContent.getByLabelText('Secret (opcional)'), 'mysecret');
 
         // Mock the POST response
         const newWebhook = {
             id: 'wh_new',
             url: 'https://new.example.com/webhook',
-            subscriptions: ['push', 'release'],
+            subscriptions: ['push'],
             secret: 'whsec_myse...',
             status: 'active',
             created_at: new Date().toISOString(),
@@ -337,7 +358,7 @@ describe('Webhooks Page - Interactions', () => {
         mockFetchSuccess(newWebhook);
 
         // Submit
-        const submitButton = screen.getByRole('button', { name: 'Criar Webhook' });
+        const submitButton = modalContent.getByRole('button', { name: 'Criar Webhook' });
         await userEvent.click(submitButton);
 
         // Wait for modal to close
@@ -360,13 +381,13 @@ describe('Webhooks Page - Interactions', () => {
             }),
             body: JSON.stringify({
                 url: 'https://new.example.com/webhook',
-                subscriptions: ['push', 'release'],
+                subscriptions: ['push'],
                 // secret is generated by the backend, not provided by frontend
             }),
         }));
     });
 
-    it('validates required fields', async () => {
+    it('validates required fields - shows error when no events selected', async () => {
         mockFetchSuccess(mockWebhooks);
         renderWithRouter();
         await waitForLoading();
@@ -374,11 +395,30 @@ describe('Webhooks Page - Interactions', () => {
         const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
         await userEvent.click(newWebhookButton);
 
-        // Try to submit without filling required fields
-        const submitButton = screen.getByRole('button', { name: 'Criar Webhook' });
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        // Fill URL but uncheck all events
+        await userEvent.clear(modalContent.getByLabelText('URL do Endpoint *'));
+        await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
+
+        // Uncheck all events
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        for (const eventName of eventNames) {
+            const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
+            if (checkbox.checked) await userEvent.click(checkbox);
+        }
+
+        // Try to submit without any events selected
+        const submitButton = modalContent.getByRole('button', { name: 'Criar Webhook' });
         await userEvent.click(submitButton);
 
-        // Form should not submit (HTML5 validation prevents it)
+        // Should show error message (displayed outside the modal)
+        await waitFor(() => {
+            expect(screen.getByText('Selecione pelo menos um evento para o webhook')).toBeInTheDocument();
+        });
+
+        // Modal should still be open
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 
@@ -438,19 +478,28 @@ describe('Webhooks Page - Interactions', () => {
         const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
         await userEvent.click(newWebhookButton);
 
-        await userEvent.type(screen.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
-        await userEvent.type(screen.getByLabelText('Eventos (separados por vírgula) *'), 'push');
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        await userEvent.clear(modalContent.getByLabelText('URL do Endpoint *'));
+        await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
+        // Keep push checked (default), uncheck others
+        const eventsToUncheck = [/bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        for (const event of eventsToUncheck) {
+            const checkbox = modalContent.getByRole('checkbox', { name: event }) as HTMLInputElement;
+            if (checkbox.checked) await userEvent.click(checkbox);
+        }
 
         // Don't resolve the POST immediately
         let resolvePost: any;
         const postPromise = new Promise(resolve => { resolvePost = resolve; });
         (global.fetch as any).mockImplementationOnce(() => postPromise);
 
-        const submitButton = screen.getByRole('button', { name: 'Criar Webhook' });
+        const submitButton = modalContent.getByRole('button', { name: 'Criar Webhook' });
         await userEvent.click(submitButton);
 
         // Should show submitting state
-        expect(screen.getByRole('button', { name: 'Criando...' })).toBeInTheDocument();
+        expect(modalContent.getByRole('button', { name: 'Criando...' })).toBeInTheDocument();
 
         // Resolve the POST with proper headers for safeJson
         resolvePost({
@@ -502,8 +551,7 @@ describe('Webhooks Page - Interactions', () => {
         await userEvent.clear(screen.getByLabelText('URL do Endpoint *'));
         await userEvent.type(screen.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
 
-        await userEvent.clear(screen.getByLabelText('Eventos (separados por vírgula) *'));
-        await userEvent.type(screen.getByLabelText('Eventos (separados por vírgula) *'), 'push');
+        // Keep at least one event checked (push is checked by default)
 
         // Mock the POST failure
         mockFetchError(400, 'Invalid URL format', true);
@@ -517,6 +565,102 @@ describe('Webhooks Page - Interactions', () => {
 
         // Modal should still be open
         expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('shows error when create webhook fails with no events selected', async () => {
+        mockFetchSuccess(mockWebhooks);
+        renderWithRouter();
+        await waitForLoading();
+
+        const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
+        await userEvent.click(newWebhookButton);
+
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        // Fill URL but uncheck all events
+        await userEvent.clear(modalContent.getByLabelText('URL do Endpoint *'));
+        await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
+
+        // Uncheck all events
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        for (const eventName of eventNames) {
+            const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
+            if (checkbox.checked) await userEvent.click(checkbox);
+        }
+
+        // Mock the POST failure
+        mockFetchError(400, 'Invalid URL format', true);
+
+        const submitButton = modalContent.getByRole('button', { name: 'Criar Webhook' });
+        await userEvent.click(submitButton);
+
+        await waitFor(() => {
+            expect(screen.getByText('Selecione pelo menos um evento para o webhook')).toBeInTheDocument();
+        });
+
+        // Modal should still be open
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('selects all events when "Selecionar todos" is clicked', async () => {
+        mockFetchSuccess(mockWebhooks);
+        renderWithRouter();
+        await waitForLoading();
+
+        const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
+        await userEvent.click(newWebhookButton);
+
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        // First uncheck all events
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        for (const eventName of eventNames) {
+            const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
+            if (checkbox.checked) await userEvent.click(checkbox);
+        }
+
+        // Verify all unchecked
+        for (const eventName of eventNames) {
+            expect(modalContent.getByRole('checkbox', { name: eventName })).not.toBeChecked();
+        }
+
+        // Click "Selecionar todos"
+        const selectAllButton = modalContent.getByRole('button', { name: 'Selecionar todos' });
+        await userEvent.click(selectAllButton);
+
+        // Verify all checked
+        for (const eventName of eventNames) {
+            expect(modalContent.getByRole('checkbox', { name: eventName })).toBeChecked();
+        }
+    });
+
+    it('clears all events when "Limpar" is clicked', async () => {
+        mockFetchSuccess(mockWebhooks);
+        renderWithRouter();
+        await waitForLoading();
+
+        const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
+        await userEvent.click(newWebhookButton);
+
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        const modalContent = within(modal);
+
+        // Verify all checked by default
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        for (const eventName of eventNames) {
+            expect(modalContent.getByRole('checkbox', { name: eventName })).toBeChecked();
+        }
+
+        // Click "Limpar"
+        const clearButton = modalContent.getByRole('button', { name: 'Limpar' });
+        await userEvent.click(clearButton);
+
+        // Verify all unchecked
+        for (const eventName of eventNames) {
+            expect(modalContent.getByRole('checkbox', { name: eventName })).not.toBeChecked();
+        }
     });
 });
 

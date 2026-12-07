@@ -365,7 +365,7 @@ app.use(express.json({
             </div>
 
             <div className="mb-6">
-              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Python (FastAPI/Flask)</h5>
+              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Python (FastAPI)</h5>
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`import hmac
 import hashlib
