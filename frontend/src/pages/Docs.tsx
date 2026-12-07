@@ -307,16 +307,17 @@ export default function Docs() {
             <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-800">
               <h4 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">Headers de Entrega</h4>
               <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1 list-disc list-inside">
-                <li><code className="font-mono">X-Nuntix-Event</code>: tipo do evento (ex: <code>push</code>, <code>bookmark.updated</code>)</li>
-                <li><code className="font-mono">X-Nuntix-Delivery</code>: UUID único da entrega</li>
-                <li><code className="font-mono">X-Nuntix-Signature</code>: HMAC-SHA256 do payload para verificação</li>
-                <li><code className="font-mono">User-Agent</code>: <code>Nuntix-Webhooks/1.0</code></li>
+                <li><code className="font-mono">X-Webhook-Event-Type</code>: tipo do evento (ex: <code>push</code>, <code>bookmark.updated</code>)</li>
+                <li><code className="font-mono">X-Webhook-Delivery-ID</code>: UUID único da entrega</li>
+                <li><code className="font-mono">X-Webhook-Timestamp</code>: timestamp Unix da entrega (segundos desde epoch)</li>
+                <li><code className="font-mono">X-Webhook-Signature</code>: HMAC-SHA256 assinado no formato <code>v1=&lt;hex&gt;</code></li>
+                <li><code className="font-mono">User-Agent</code>: <code>webhook-dispatcher/1.0</code></li>
               </ul>
             </div>
 
             <h4 className="font-semibold text-slate-900 dark:text-white mt-6 mb-3">Verificação de Assinatura HMAC-SHA256</h4>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              Para garantir a autenticidade das entregas, valide o header <code className="font-mono">X-Nuntix-Signature</code> usando o secret configurado no endpoint:
+              Para garantir a autenticidade das entregas, valide o header <code className="font-mono">X-Webhook-Signature</code> usando o secret configurado no endpoint:
             </p>
 
             <div className="mb-6">
@@ -325,11 +326,19 @@ export default function Docs() {
 {`const crypto = require('crypto');
 
 function verifySignature(req, res, next) {
-  const signature = req.headers['x-nuntix-signature'];
+  const signature = req.headers['x-webhook-signature'];
+  const timestamp = req.headers['x-webhook-timestamp'];
   const secret = process.env.WEBHOOK_SECRET; // Seu secret do endpoint
 
-  if (!signature || !secret) {
-    return res.status(401).send('Missing signature or secret');
+  if (!signature || !timestamp || !secret) {
+    return res.status(401).send('Missing signature, timestamp or secret');
+  }
+
+  // Verificar tolerância de tempo (±300 segundos / 5 minutos)
+  const now = Math.floor(Date.now() / 1000);
+  const ts = parseInt(timestamp, 10);
+  if (Math.abs(now - ts) > 300) {
+    return res.status(401).send('Timestamp too old');
   }
 
   // O payload bruto (raw body) é capturado via verify no express.json()
@@ -338,13 +347,18 @@ function verifySignature(req, res, next) {
     return res.status(400).send('Raw body not available - configure express.json({ verify })');
   }
 
+  // Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" (formato Stripe v1)
+  const signedPayload = timestamp + '.' + payload;
   const expectedSignature = crypto
     .createHmac('sha256', secret)
-    .update(payload)
+    .update(signedPayload)
     .digest('hex');
 
-  const sigBuf = Buffer.from(signature);
-  const expBuf = Buffer.from(expectedSignature);
+  // Remover prefixo "v1=" da assinatura recebida
+  const receivedSignature = signature.startsWith('v1=') ? signature.slice(3) : signature;
+
+  const sigBuf = Buffer.from(receivedSignature, 'hex');
+  const expBuf = Buffer.from(expectedSignature, 'hex');
 
   // Valida comprimento antes de timingSafeEqual para evitar exceção
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
@@ -369,23 +383,38 @@ app.use(express.json({
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`import hmac
 import hashlib
-from fastapi import Request, HTTPException
+import time
+from fastapi import Request, HTTPException, Depends
 
 WEBHOOK_SECRET = "seu-secret-do-endpoint"
 
 async def verify_signature(request: Request):
-    signature = request.headers.get("X-Nuntix-Signature")
-    if not signature:
-        raise HTTPException(status_code=401, detail="Missing signature")
+    signature = request.headers.get("X-Webhook-Signature")
+    timestamp = request.headers.get("X-Webhook-Timestamp")
+
+    if not signature or not timestamp:
+        raise HTTPException(status_code=401, detail="Missing signature or timestamp")
+
+    # Verificar tolerância de tempo (±300 segundos / 5 minutos)
+    now = int(time.time())
+    ts = int(timestamp)
+    if abs(now - ts) > 300:
+        raise HTTPException(status_code=401, detail="Timestamp too old")
 
     body = await request.body()
+
+    # Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" (formato Stripe v1)
+    signed_payload = f"{timestamp}.{body.decode()}"
     expected_signature = hmac.new(
         WEBHOOK_SECRET.encode(),
-        body,
+        signed_payload.encode(),
         hashlib.sha256
     ).hexdigest()
 
-    if not hmac.compare_digest(signature, expected_signature):
+    # Remover prefixo "v1=" da assinatura recebida
+    received_signature = signature[3:] if signature.startswith("v1=") else signature
+
+    if not hmac.compare_digest(received_signature, expected_signature):
         raise HTTPException(status_code=401, detail="Invalid signature")
 
 # Uso: @app.post("/webhook")
@@ -402,6 +431,8 @@ async def verify_signature(request: Request):
                 <li>Configure o middleware para capturar o <code className="font-mono">raw body</code> antes do parser JSON</li>
                 <li>Use comparação em tempo constante (<code className="font-mono">crypto.timingSafeEqual</code> / <code className="font-mono">hmac.compare_digest</code>) para evitar timing attacks</li>
                 <li>O secret é configurado na criação do endpoint via <code className="font-mono">POST /webhooks/endpoints</code></li>
+                <li>O HMAC é calculado sobre <code className="font-mono">&lt;timestamp&gt;.&lt;raw_body&gt;</code> (formato Stripe v1)</li>
+                <li>Valide o timestamp (<code className="font-mono">X-Webhook-Timestamp</code>) com tolerância de ±300s para evitar replay attacks</li>
               </ul>
             </div>
           </div>
