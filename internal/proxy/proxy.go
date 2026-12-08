@@ -62,6 +62,56 @@ func (c *CORSConfig) isOriginAllowed(origin string) bool {
 	return false
 }
 
+// SecurityHeadersConfig holds the security headers configuration
+type SecurityHeadersConfig struct {
+	// EnableHSTS enables Strict-Transport-Security header (should only be used with HTTPS)
+	EnableHSTS bool
+	// HSTSMaxAge is the max-age value for HSTS in seconds (default: 31536000 = 1 year)
+	HSTSMaxAge int
+	// HSTSIncludeSubDomains enables includeSubDomains directive
+	HSTSIncludeSubDomains bool
+	// HSTSPreload enables preload directive
+	HSTSPreload bool
+}
+
+// DefaultSecurityHeadersConfig returns a default security headers configuration
+func DefaultSecurityHeadersConfig() *SecurityHeadersConfig {
+	return &SecurityHeadersConfig{
+		EnableHSTS:            true,
+		HSTSMaxAge:            31536000, // 1 year
+		HSTSIncludeSubDomains: true,
+		HSTSPreload:           false,
+	}
+}
+
+// SecurityHeadersMiddleware wraps an http.Handler with security headers
+func SecurityHeadersMiddleware(next http.Handler, config *SecurityHeadersConfig) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// X-Content-Type-Options: Prevents MIME-sniffing
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
+		// X-Frame-Options: Prevents clickjacking
+		w.Header().Set("X-Frame-Options", "DENY")
+
+		// Referrer-Policy: Controls referrer information sent with requests
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
+		// Strict-Transport-Security: Enforces HTTPS (only for HTTPS requests)
+		if config.EnableHSTS && r.TLS != nil {
+			hstsValue := fmt.Sprintf("max-age=%d", config.HSTSMaxAge)
+			if config.HSTSIncludeSubDomains {
+				hstsValue += "; includeSubDomains"
+			}
+			if config.HSTSPreload {
+				hstsValue += "; preload"
+			}
+			w.Header().Set("Strict-Transport-Security", hstsValue)
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 // corsMiddleware wraps an http.Handler with CORS handling
 func corsMiddleware(next http.Handler, config *CORSConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,26 +162,32 @@ func (r *statusRecorder) WriteHeader(status int) {
 
 // Proxy is our main handler that wraps the standard library's ReverseProxy.
 type Proxy struct {
-	resolver      Resolver
-	limiter       RateLimiter
-	logger        *slog.Logger
-	timeout       time.Duration
-	requests      atomic.Uint64 // Total requests counter
-	rateLimited   atomic.Uint64 // Rate limited (429) requests counter
-	badGateway    atomic.Uint64 // Bad gateway (502) requests counter
-	gatewayTimeout atomic.Uint64 // Gateway timeout (504) requests counter
-	corsConfig    *CORSConfig
+	resolver           Resolver
+	limiter            RateLimiter
+	logger             *slog.Logger
+	timeout            time.Duration
+	requests           atomic.Uint64 // Total requests counter
+	rateLimited        atomic.Uint64 // Rate limited (429) requests counter
+	badGateway         atomic.Uint64 // Bad gateway (502) requests counter
+	gatewayTimeout     atomic.Uint64 // Gateway timeout (504) requests counter
+	corsConfig         *CORSConfig
+	securityHeadersConfig *SecurityHeadersConfig
 }
 
 // NewProxy creates a new Proxy with the given Resolver, RateLimiter, Logger, and Timeout.
 // If corsConfig is nil, CORS handling will be disabled.
-func NewProxy(resolver Resolver, limiter RateLimiter, logger *slog.Logger, timeout time.Duration, corsConfig *CORSConfig) *Proxy {
+// If securityHeadersConfig is nil, security headers will use defaults (enabled with HSTS).
+func NewProxy(resolver Resolver, limiter RateLimiter, logger *slog.Logger, timeout time.Duration, corsConfig *CORSConfig, securityHeadersConfig *SecurityHeadersConfig) *Proxy {
+	if securityHeadersConfig == nil {
+		securityHeadersConfig = DefaultSecurityHeadersConfig()
+	}
 	return &Proxy{
-		resolver:   resolver,
-		limiter:    limiter,
-		logger:     logger,
-		timeout:    timeout,
-		corsConfig: corsConfig,
+		resolver:              resolver,
+		limiter:               limiter,
+		logger:                logger,
+		timeout:               timeout,
+		corsConfig:            corsConfig,
+		securityHeadersConfig: securityHeadersConfig,
 	}
 }
 
@@ -232,6 +288,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Apply CORS middleware if configured
 	if p.corsConfig != nil {
 		handler = corsMiddleware(handler, p.corsConfig)
+	}
+
+	// Apply security headers middleware
+	if p.securityHeadersConfig != nil {
+		handler = SecurityHeadersMiddleware(handler, p.securityHeadersConfig)
 	}
 
 	handler.ServeHTTP(w, r)

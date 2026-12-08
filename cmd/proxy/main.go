@@ -63,9 +63,10 @@ func main() {
 	// In production, configure appropriate rate/burst values
 	rateLimiter := proxy.NewInMemoryRateLimiter(1000, 2000) // 1000 req/s, burst of 2000
 
-	// Create the proxy with 5s timeout and CORS config
+	// Create the proxy with 5s timeout, CORS config, and security headers config
 	corsConfig := proxy.DefaultCORSConfig()
-	proxyInstance := proxy.NewProxy(resolver, rateLimiter, logger, 5*time.Second, corsConfig)
+	securityHeadersConfig := proxy.DefaultSecurityHeadersConfig()
+	proxyInstance := proxy.NewProxy(resolver, rateLimiter, logger, 5*time.Second, corsConfig, securityHeadersConfig)
 
 	// Static file server for React frontend
 	staticDir := "./frontend/dist"
@@ -90,7 +91,7 @@ func main() {
 		},
 	}
 
-	mainHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var mainHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.Split(r.Host, ":")[0]
 		path := r.URL.Path
 
@@ -139,6 +140,11 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok"}`))
 	})
+
+	// Wrap mainHandler with security headers middleware
+	// This applies to all routes served by mainHandler (HTTPS on :443 and LOCAL_DEV on :8080)
+	// The ACME handler on :80 (certManager.HTTPHandler) is separate and not affected
+	mainHandler = proxy.SecurityHeadersMiddleware(mainHandler, securityHeadersConfig)
 
 	// Start HTTP server (ACME challenge and HTTPS redirect)
 	go func() {

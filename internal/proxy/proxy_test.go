@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net/http"
@@ -46,7 +47,7 @@ func TestProxy_RoutesByHost(t *testing.T) {
 		"bookmarks.local": upstream.URL,
 	})
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	t.Run("routes to known host", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
@@ -102,7 +103,7 @@ func TestProxy_Headers(t *testing.T) {
 		"bookmarks.local": upstream.URL,
 	})
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 	req.Host = "bookmarks.local"
@@ -129,7 +130,7 @@ func TestProxy_RateLimiting(t *testing.T) {
 	})
 
 	// allow: false = força o bloqueio para testar o 429
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: false}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: false}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 	req.Host = "bookmarks.local"
@@ -154,7 +155,7 @@ func TestProxy_SecureClientIPExtraction(t *testing.T) {
 
 	spyLimiter := &SpyRateLimiter{allow: true}
 	// Passa o spyLimiter para podermos inspecionar o lastKey
-	proxy := NewProxy(resolver, spyLimiter, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, spyLimiter, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "bookmarks.local"
@@ -175,7 +176,7 @@ func TestProxy_Returns502OnConnectionRefused(t *testing.T) {
 	resolver := NewMapResolver(map[string]string{
 		"bookmarks.local": "http://127.0.0.1:1", // Port 1 is almost always refused
 	})
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "bookmarks.local"
@@ -201,7 +202,7 @@ func TestProxy_Returns504OnUpstreamTimeout(t *testing.T) {
 	})
 
 	// Proxy with a very short timeout (50ms)
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 50*time.Millisecond, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 50*time.Millisecond, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "bookmarks.local"
@@ -228,7 +229,7 @@ func TestProxy_StructuredLogging(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, logger, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, logger, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 	req.Host = "bookmarks.local"
@@ -266,7 +267,7 @@ func TestProxy_MetricsEndpoint(t *testing.T) {
 		"bookmarks.local": upstream.URL,
 	})
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	// 1. Make a regular request to the upstream
 	req1 := httptest.NewRequest(http.MethodGet, "/api/test", nil)
@@ -314,7 +315,7 @@ func TestProxy_MetricsEndpoint_IncrementsCounters(t *testing.T) {
 	})
 
 	// allow: false = force blocking to test 429
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: false}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: false}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 	req.Host = "bookmarks.local"
@@ -344,7 +345,7 @@ func TestProxy_MetricsEndpoint_BadGateway(t *testing.T) {
 	resolver := NewMapResolver(map[string]string{
 		"bookmarks.local": "http://127.0.0.1:1", // Port 1 is almost always refused
 	})
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "bookmarks.local"
@@ -383,7 +384,7 @@ func TestProxy_MetricsEndpoint_GatewayTimeout(t *testing.T) {
 	})
 
 	// Proxy with a very short timeout (50ms)
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 50*time.Millisecond, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 50*time.Millisecond, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "bookmarks.local"
@@ -424,7 +425,7 @@ func TestProxy_PassesCustomHeaders(t *testing.T) {
 		"bookmarks.local": upstream.URL,
 	})
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/bookmarks", nil)
 	req.Host = "bookmarks.local"
@@ -451,7 +452,7 @@ func TestProxy_CORS_Preflight(t *testing.T) {
 	})
 
 	// Create proxy with default CORS config (includes X-API-Key)
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, DefaultCORSConfig())
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, DefaultCORSConfig(), nil)
 
 	// Make an OPTIONS preflight request from an allowed origin
 	req := httptest.NewRequest(http.MethodOptions, "/api/bookmarks", nil)
@@ -510,7 +511,7 @@ func TestProxy_CORS_Preflight_WithoutCORSConfig(t *testing.T) {
 	})
 
 	// Create proxy WITHOUT CORS config (nil)
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	req := httptest.NewRequest(http.MethodOptions, "/api/bookmarks", nil)
 	req.Host = "bookmarks.local"
@@ -543,7 +544,7 @@ func TestProxy_MetricsEndpoint_UnknownHost(t *testing.T) {
 		"webhooks.nuntix.com.br":   upstream.URL,
 	})
 
-	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil)
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
 
 	// Request /metrics with Host: nuntix.com.br (not in resolver)
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -584,4 +585,149 @@ func TestProxy_MetricsEndpoint_UnknownHost(t *testing.T) {
 	if strings.Contains(logOutput, "<!DOCTYPE html") || strings.Contains(logOutput, "<html") {
 		t.Errorf("expected Prometheus metrics, got HTML (SPA fallback)")
 	}
+}
+
+// TestProxy_SecurityHeaders verifies that security headers are added to responses
+func TestProxy_SecurityHeaders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("hello"))
+	}))
+	defer upstream.Close()
+
+	resolver := NewMapResolver(map[string]string{
+		"test.local": upstream.URL,
+	})
+
+	rateLimiter := NewInMemoryRateLimiter(1000, 2000)
+	securityHeadersConfig := DefaultSecurityHeadersConfig()
+
+	proxy := NewProxy(resolver, rateLimiter, nil, 5*time.Second, nil, securityHeadersConfig)
+
+	t.Run("HTTP request has security headers but no HSTS", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+		req.Host = "test.local"
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d", rr.Code)
+		}
+
+		// Check security headers
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options: nosniff, got %q", rr.Header().Get("X-Content-Type-Options"))
+		}
+		if rr.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("expected X-Frame-Options: DENY, got %q", rr.Header().Get("X-Frame-Options"))
+		}
+		if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+			t.Errorf("expected Referrer-Policy: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
+		}
+		// HSTS should NOT be set on HTTP
+		if rr.Header().Get("Strict-Transport-Security") != "" {
+			t.Errorf("expected no Strict-Transport-Security on HTTP, got %q", rr.Header().Get("Strict-Transport-Security"))
+		}
+	})
+
+	t.Run("HTTPS request has all security headers including HSTS", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+		req.Host = "test.local"
+		// Simulate TLS connection
+		req.TLS = &tls.ConnectionState{}
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d", rr.Code)
+		}
+
+		// Check security headers
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options: nosniff, got %q", rr.Header().Get("X-Content-Type-Options"))
+		}
+		if rr.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("expected X-Frame-Options: DENY, got %q", rr.Header().Get("X-Frame-Options"))
+		}
+		if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+			t.Errorf("expected Referrer-Policy: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
+		}
+		// HSTS SHOULD be set on HTTPS
+		hsts := rr.Header().Get("Strict-Transport-Security")
+		if hsts == "" {
+			t.Error("expected Strict-Transport-Security on HTTPS, got empty")
+		}
+		if !strings.Contains(hsts, "max-age=31536000") {
+			t.Errorf("expected HSTS max-age=31536000, got %q", hsts)
+		}
+		if !strings.Contains(hsts, "includeSubDomains") {
+			t.Errorf("expected HSTS includeSubDomains, got %q", hsts)
+		}
+	})
+
+	t.Run("Security headers on metrics endpoint", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req.Host = "test.local"
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d", rr.Code)
+		}
+
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options on /metrics: nosniff, got %q", rr.Header().Get("X-Content-Type-Options"))
+		}
+		if rr.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("expected X-Frame-Options on /metrics: DENY, got %q", rr.Header().Get("X-Frame-Options"))
+		}
+		if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+			t.Errorf("expected Referrer-Policy on /metrics: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
+		}
+	})
+
+	t.Run("Security headers on 404 for unknown host", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = "unknown.local"
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("expected status 404, got %d", rr.Code)
+		}
+
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options on 404: nosniff, got %q", rr.Header().Get("X-Content-Type-Options"))
+		}
+		if rr.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("expected X-Frame-Options on 404: DENY, got %q", rr.Header().Get("X-Frame-Options"))
+		}
+		if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+			t.Errorf("expected Referrer-Policy on 404: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
+		}
+	})
+
+	t.Run("Security headers on 429 rate limited", func(t *testing.T) {
+		rateLimiterLimited := NewInMemoryRateLimiter(0, 0) // No requests allowed
+		proxyLimited := NewProxy(resolver, rateLimiterLimited, nil, 5*time.Second, nil, securityHeadersConfig)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+		req.Host = "test.local"
+		rr := httptest.NewRecorder()
+		proxyLimited.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected status 429, got %d", rr.Code)
+		}
+
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("expected X-Content-Type-Options on 429: nosniff, got %q", rr.Header().Get("X-Content-Type-Options"))
+		}
+		if rr.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("expected X-Frame-Options on 429: DENY, got %q", rr.Header().Get("X-Frame-Options"))
+		}
+		if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+			t.Errorf("expected Referrer-Policy on 429: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
+		}
+	})
 }
