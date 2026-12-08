@@ -336,7 +336,7 @@ export default function Webhooks() {
                                                 >
                                                     Ver Histórico
                                                 </button>
-                                                {wh.status === 'active' && (
+                                                {wh.status !== 'inactive' && (
                                                     <button
                                                         onClick={() => handleTestEvent(wh.id)}
                                                         disabled={testLoading[wh.id]}
@@ -515,7 +515,7 @@ export default function Webhooks() {
                                             Erro ao carregar entregas: {deliveriesError}
                                         </div>
                                     ) : deliveries.length === 0 ? (
-                                        <div className="text-center py-12 text-slate-500 dark:text-slate-400">
+                                        <div className="text-center py-12 text-slate-500 dark:text-slate-400 text-base">
                                             Nenhuma entrega encontrada para este webhook.
                                         </div>
                                     ) : (
