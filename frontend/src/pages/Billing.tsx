@@ -22,7 +22,7 @@ export default function Billing() {
     const [upgradeLoading, setUpgradeLoading] = useState(false);
     const [upgradeError, setUpgradeError] = useState('');
     const [portalLoading, setPortalLoading] = useState(false);
-    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
     // Set navigate for global 401 redirect
     api.setNavigate(navigate);
@@ -74,7 +74,7 @@ export default function Billing() {
             window.history.replaceState(null, '', window.location.pathname);
         } else if (checkout === 'canceled' || checkout === 'cancel') {
             setTimeout(() => {
-                setToast({ message: 'Pagamento cancelado.', type: 'error' });
+                setToast({ message: 'Pagamento cancelado.', type: 'info' });
             }, 0);
             // Clean up URL
             window.history.replaceState(null, '', window.location.pathname);
@@ -202,7 +202,7 @@ export default function Billing() {
     return (
         <>
             {toast && (
-                <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`} role="alert">
+                <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : toast.type === 'error' ? 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300' : 'bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'}`} role="alert">
                     {toast.message}
                 </div>
             )}

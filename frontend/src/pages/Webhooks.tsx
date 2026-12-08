@@ -35,12 +35,18 @@ export default function Webhooks() {
     const [newEvents, setNewEvents] = useState<WebhookEventValue[]>(WEBHOOK_EVENTS.map(e => e.value));
     const [newSecret, setNewSecret] = useState('');
 
+    // Toast notification state
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
     // Delivery history modal state
     const [showDeliveriesModal, setShowDeliveriesModal] = useState(false);
     const [selectedWebhook, setSelectedWebhook] = useState<Webhook | null>(null);
     const [deliveries, setDeliveries] = useState<Delivery[]>([]);
     const [deliveriesLoading, setDeliveriesLoading] = useState(false);
     const [deliveriesError, setDeliveriesError] = useState('');
+
+    // Test event state
+    const [testLoading, setTestLoading] = useState<Record<string, boolean>>({});
 
     // Set navigate for global 401 redirect
     webhooksApi.setNavigate(navigate);
@@ -68,6 +74,60 @@ export default function Webhooks() {
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(() => { fetchWebhooks(); }, []);
+
+    // Auto-dismiss toast after 5 seconds
+    useEffect(() => {
+        if (toast) {
+            const timer = setTimeout(() => setToast(null), 5000);
+            return () => clearTimeout(timer);
+        }
+    }, [toast]);
+
+    const handleTestEvent = async (webhookId: string) => {
+        setTestLoading(prev => ({ ...prev, [webhookId]: true }));
+        setToast(null);
+
+        try {
+            // Try the standard test endpoint - POST /webhooks/{id}/test
+            const res = await webhooksApi.post(`/webhooks/${webhookId}/test`, {
+                event: 'webhook.test',
+                timestamp: new Date().toISOString(),
+                data: { test: true, message: 'Evento de teste enviado do dashboard' }
+            });
+
+            if (!res.ok) {
+                // If /test endpoint doesn't exist, try /events endpoint
+                if (res.status === 404) {
+                    const res2 = await webhooksApi.post('/webhooks/events', {
+                        endpoint_id: webhookId,
+                        event: 'webhook.test',
+                        timestamp: new Date().toISOString(),
+                        data: { test: true, message: 'Evento de teste enviado do dashboard' }
+                    });
+                    if (!res2.ok) {
+                        const errorData = await safeJson(res2);
+                        const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData ? String(errorData.message) : `Error ${res2.status}: ${res2.statusText}`;
+                        throw new Error(errorMessage);
+                    }
+                    setToast({ message: `Evento de teste enviado! Status: ${res2.status}`, type: 'success' });
+                    return;
+                }
+                const errorData = await safeJson(res);
+                const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData ? String(errorData.message) : `Error ${res.status}: ${res.statusText}`;
+                throw new Error(errorMessage);
+            }
+
+            setToast({ message: `Evento de teste enviado! Status: ${res.status}`, type: 'success' });
+        } catch (err) {
+            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+                const errorMessage = err.message;
+                setToast({ message: `Erro ao enviar evento de teste: ${errorMessage}`, type: 'error' });
+                console.error('Test event failed:', err);
+            }
+        } finally {
+            setTestLoading(prev => ({ ...prev, [webhookId]: false }));
+        }
+    };
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -209,6 +269,13 @@ export default function Webhooks() {
                     </div>
                 )}
 
+                {/* Toast Notification */}
+                {toast && (
+                    <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : toast.type === 'error' ? 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300' : 'bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'}`} role="alert">
+                        {toast.message}
+                    </div>
+                )}
+
                 {/* Webhooks Table */}
                 <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
                     <div className="overflow-x-auto">
@@ -269,6 +336,15 @@ export default function Webhooks() {
                                                 >
                                                     Ver Histórico
                                                 </button>
+                                                {wh.status === 'active' && (
+                                                    <button
+                                                        onClick={() => handleTestEvent(wh.id)}
+                                                        disabled={testLoading[wh.id]}
+                                                        className="text-amber-600 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-300 mr-4 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                    >
+                                                        {testLoading[wh.id] ? 'Enviando...' : 'Enviar Teste'}
+                                                    </button>
+                                                )}
                                                 <button
                                                     onClick={() => handleDelete(wh.id)}
                                                     className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
