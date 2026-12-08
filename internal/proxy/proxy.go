@@ -84,31 +84,69 @@ func DefaultSecurityHeadersConfig() *SecurityHeadersConfig {
 	}
 }
 
-// SecurityHeadersMiddleware wraps an http.Handler with security headers
+// securityHeadersResponseWriter wraps http.ResponseWriter to add security headers
+// only if they haven't been set by the upstream handler.
+type securityHeadersResponseWriter struct {
+	http.ResponseWriter
+	config      *SecurityHeadersConfig
+	request     *http.Request
+	headersSent bool
+}
+
+func (w *securityHeadersResponseWriter) WriteHeader(statusCode int) {
+	if !w.headersSent {
+		w.addSecurityHeaders()
+		w.headersSent = true
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *securityHeadersResponseWriter) Write(data []byte) (int, error) {
+	if !w.headersSent {
+		w.addSecurityHeaders()
+		w.headersSent = true
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *securityHeadersResponseWriter) addSecurityHeaders() {
+	h := w.Header()
+	// Only set if not already present (avoids duplicating upstream headers)
+	if h.Get("X-Content-Type-Options") == "" {
+		h.Set("X-Content-Type-Options", "nosniff")
+	}
+	if h.Get("X-Frame-Options") == "" {
+		h.Set("X-Frame-Options", "DENY")
+	}
+	if h.Get("Referrer-Policy") == "" {
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	}
+	if w.config.EnableHSTS && w.request.TLS != nil && h.Get("Strict-Transport-Security") == "" {
+		hstsValue := fmt.Sprintf("max-age=%d", w.config.HSTSMaxAge)
+		if w.config.HSTSIncludeSubDomains {
+			hstsValue += "; includeSubDomains"
+		}
+		if w.config.HSTSPreload {
+			hstsValue += "; preload"
+		}
+		h.Set("Strict-Transport-Security", hstsValue)
+	}
+}
+
+// SecurityHeadersMiddleware wraps an http.Handler with security headers.
+// Security headers are added only if the upstream hasn't already set them.
 func SecurityHeadersMiddleware(next http.Handler, config *SecurityHeadersConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// X-Content-Type-Options: Prevents MIME-sniffing
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-
-		// X-Frame-Options: Prevents clickjacking
-		w.Header().Set("X-Frame-Options", "DENY")
-
-		// Referrer-Policy: Controls referrer information sent with requests
-		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-
-		// Strict-Transport-Security: Enforces HTTPS (only for HTTPS requests)
-		if config.EnableHSTS && r.TLS != nil {
-			hstsValue := fmt.Sprintf("max-age=%d", config.HSTSMaxAge)
-			if config.HSTSIncludeSubDomains {
-				hstsValue += "; includeSubDomains"
-			}
-			if config.HSTSPreload {
-				hstsValue += "; preload"
-			}
-			w.Header().Set("Strict-Transport-Security", hstsValue)
+		wrapped := &securityHeadersResponseWriter{
+			ResponseWriter: w,
+			config:         config,
+			request:        r,
 		}
-
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(wrapped, r)
+		// Ensure headers are added even for empty responses (e.g., 204, 304)
+		if !wrapped.headersSent {
+			wrapped.addSecurityHeaders()
+		}
 	})
 }
 
