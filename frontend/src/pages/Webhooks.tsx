@@ -281,48 +281,48 @@ export default function Webhooks() {
                 {/* Webhooks Table */}
                 <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="min-w-full min-w-[800px] divide-y divide-slate-200 dark:divide-slate-700" role="table">
+                        <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700" role="table">
                             <thead className="bg-slate-50 dark:bg-slate-900/50">
                                 <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">URL</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Eventos</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Criado em</th>
-                                    <th className="px-6 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ações</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">URL</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Eventos</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Criado em</th>
+                                    <th className="px-3 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ações</th>
                                 </tr>
                             </thead>
                             <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-700">
                                 {loading ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-12 text-center text-slate-500 dark:text-slate-400">
+                                        <td colSpan={5} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">
                                             Carregando webhooks...
                                         </td>
                                     </tr>
                                 ) : webhooks.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-12 text-center text-slate-500 dark:text-slate-400">
+                                        <td colSpan={5} className="px-3 py-8 text-center text-slate-500 dark:text-slate-400">
                                             Nenhum webhook configurado. Clique em "Novo Webhook" para começar.
                                         </td>
                                     </tr>
                                 ) : (
                                     webhooks.map((wh) => (
                                         <tr key={wh.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                            <td className="px-6 py-4 max-w-xs">
-                                                <div className="text-sm text-slate-900 dark:text-white font-mono truncate" title={wh.url}>{wh.url}</div>
+                                            <td className="px-3 py-3 max-w-[180px]">
+                                                <div className="text-xs text-slate-900 dark:text-white font-mono truncate" title={wh.url}>{wh.url}</div>
                                             </td>
-                                            <td className="px-6 py-4">
-                                                <div className="text-sm text-slate-700 dark:text-slate-300 flex flex-wrap gap-1">
+                                            <td className="px-3 py-3 max-w-[220px]">
+                                                <div className="text-xs text-slate-700 dark:text-slate-300 flex flex-wrap gap-1">
                                                     {wh.subscriptions.map((event, idx) => (
-                                                        <span key={idx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                                                        <span key={idx} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
                                                             {event}
                                                         </span>
                                                     ))}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
+                                            <td className="px-3 py-3 whitespace-nowrap">
                                                 {getLastDeliveryStatusBadge(wh.last_delivery_status)}
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                            <td className="px-3 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
                                                 {new Date(wh.created_at).toLocaleDateString('pt-BR', {
                                                     day: '2-digit',
                                                     month: '2-digit',
@@ -331,28 +331,30 @@ export default function Webhooks() {
                                                     minute: '2-digit'
                                                 })}
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                                <button
-                                                    onClick={() => handleViewHistory(wh)}
-                                                    className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-4"
-                                                >
-                                                    Ver Histórico
-                                                </button>
-                                                {wh.status !== 'inactive' && (
+                                            <td className="px-3 py-3 whitespace-nowrap text-right">
+                                                <div className="inline-flex items-center gap-2 text-xs font-medium">
                                                     <button
-                                                        onClick={() => handleTestEvent(wh.id)}
-                                                        disabled={testLoading[wh.id]}
-                                                        className="text-amber-600 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-300 mr-4 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                        onClick={() => handleViewHistory(wh)}
+                                                        className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
                                                     >
-                                                        {testLoading[wh.id] ? 'Enviando...' : 'Enviar Teste'}
+                                                        Ver Histórico
                                                     </button>
-                                                )}
-                                                <button
-                                                    onClick={() => handleDelete(wh.id)}
-                                                    className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                                                >
-                                                    Excluir
-                                                </button>
+                                                    {wh.status !== 'inactive' && (
+                                                        <button
+                                                            onClick={() => handleTestEvent(wh.id)}
+                                                            disabled={testLoading[wh.id]}
+                                                            className="text-amber-600 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                        >
+                                                            {testLoading[wh.id] ? 'Enviando...' : 'Enviar Teste'}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        onClick={() => handleDelete(wh.id)}
+                                                        className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                                                    >
+                                                        Excluir
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                     ))
