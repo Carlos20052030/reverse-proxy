@@ -34,6 +34,9 @@ Based on [scope.md](scope.md) and current codebase status.
 | Register Page | ✅ Done | `/auth/register` |
 | Bookmarks Dashboard UI | ✅ Done | CRUD via `/bookmarks` routes |
 | API Keys Dashboard UI | ✅ Done | `/api-keys` routes to Bookmarks API |
+| **Webhooks Dashboard UI** | ✅ Done | Styled `ConfirmModal` and table management |
+| **Security Headers** | ✅ Done | Custom middleware for HSTS, XSS, and Clickjacking |
+| **Production Health Checks** | ✅ Done | `scripts/check-prod.sh` and `Makefile` targets |
 
 ### Phase 3: API Key Authentication (NEW — Just Completed)
 | Feature | Status | Implementation |

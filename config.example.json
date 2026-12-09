@@ -1,0 +1,21 @@
+{
+  "resolver": {
+    "api.nuntix.com.br": "http://127.0.0.1:8081",
+    "webhooks.nuntix.com.br": "http://127.0.0.1:8082"
+  },
+  "rate_limiting": {
+    "rate": 1000,
+    "burst": 2000
+  },
+  "security": {
+    "enable_hsts": true,
+    "hsts_max_age": 31536000,
+    "allowed_origins": [
+      "https://nuntix.com.br",
+      "http://localhost:5173"
+    ]
+  },
+  "database": {
+    "url": "postgres://user:password@localhost:5432/dbname?sslmode=disable"
+  }
+}

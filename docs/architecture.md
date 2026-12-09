@@ -100,26 +100,36 @@ The `Proxy` struct composes the resolver, limiter, logger, and timeout:
 
 ```go
 type Proxy struct {
-    resolver Resolver
-    limiter  RateLimiter
-    logger   *slog.Logger
-    timeout  time.Duration
-    requests atomic.Uint64
+    resolver           Resolver
+    limiter            RateLimiter
+    logger             *slog.Logger
+    timeout            time.Duration
+    requests           atomic.Uint64
+    rateLimited        atomic.Uint64
+    badGateway         atomic.Uint64
+    gatewayTimeout     atomic.Uint64
+    corsConfig         *CORSConfig
+    securityHeadersConfig *SecurityHeadersConfig
 }
 ```
 
+#### Middleware and Security
+
+| Feature | Implementation | Details |
+|---------|----------------|---------|
+| **CORS** | `corsMiddleware` | Handles preflight `OPTIONS` and validates `Origin` against a whitelist. |
+| **Security Headers**| `SecurityHeadersMiddleware` | Adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `HSTS`. |
+| **Metrics** | `/metrics` | Returns Prometheus-format counters: `total`, `rate_limited`, `bad_gateway`, `gateway_timeout`. |
+
 #### Request Processing (`ServeHTTP`)
 
-| Step | Action | Details |
-|------|--------|---------|
-| 1 | Metrics endpoint | `/metrics` returns Prometheus-format counters |
-| 2 | Resolve upstream | `resolver.Resolve(r.Host)` — returns `*url.URL` or 404 |
-| 3 | Client IP | `net.SplitHostPort(r.RemoteAddr)` — secure, no header trust |
-| 4 | Rate limit | `limiter.Allow(ctx, ip)` — returns 429 if exhausted |
-| 5 | Transport | Custom `http.Transport` with dial/response timeout |
-| 6 | ReverseProxy setup | `httputil.ReverseProxy` with `Rewrite` function |
-| 7 | Serve | `proxy.ServeHTTP(recorder, r)` |
-| 8 | Logging | Structured JSON via `log/slog` |
+1. **Metrics**: Intercepts `/metrics` to return Prometheus stats.
+2. **Resolve**: `resolver.Resolve(r.Host)` to find target backend.
+3. **Rate Limit**: Extracts IP from `RemoteAddr` and checks Token Bucket.
+4. **Path Rewriting**: Strips `/api` prefix for backend calls (e.g., `/api/bookmarks` -> `/bookmarks`).
+5. **Reverse Proxy**: Uses `httputil.ReverseProxy` with custom `Transport` and `Rewrite` functions.
+6. **Error Handling**: Captures 502 and 504 errors for metrics and logging.
+
 
 ---
 
