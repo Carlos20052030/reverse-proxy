@@ -12,6 +12,7 @@ type WebhookEventValue = typeof WEBHOOK_EVENTS[number]['value'];
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import webhooksApi, { safeJson, fetchDeliveries, type Delivery } from '../lib/webhooksApi';
+import ConfirmModal from '../components/ConfirmModal';
 
 interface Webhook {
     id: string;
@@ -47,6 +48,11 @@ export default function Webhooks() {
 
     // Test event state
     const [testLoading, setTestLoading] = useState<Record<string, boolean>>({});
+
+    // Delete confirmation modal state
+    const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
+    const [webhookIdToDelete, setWebhookIdToDelete] = useState<string | null>(null);
+    const [deleting, setDeleting] = useState(false);
 
     // Set navigate for global 401 redirect
     webhooksApi.setNavigate(navigate);
@@ -177,22 +183,40 @@ export default function Webhooks() {
         }
     };
 
-    const handleDelete = async (id: string) => {
-        if (!window.confirm("Are you sure you want to delete this webhook?")) return;
+    const handleDelete = (id: string) => {
+        setWebhookIdToDelete(id);
+        setShowDeleteConfirmModal(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!webhookIdToDelete) return;
+
+        setDeleting(true);
+        setShowDeleteConfirmModal(false);
 
         try {
-            const res = await webhooksApi.delete(`/webhooks/${id}`);
+            const res = await webhooksApi.delete(`/webhooks/${webhookIdToDelete}`);
             if (!res.ok) {
                 const errorData = await safeJson(res);
                 const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData ? String(errorData.message) : 'Failed to delete';
                 throw new Error(errorMessage);
             }
-            setWebhooks(webhooks.filter(w => w.id !== id));
+            setWebhooks(prev => prev.filter(w => w.id !== webhookIdToDelete));
+            setToast({ message: 'Webhook excluído com sucesso.', type: 'success' });
         } catch (err) {
             if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
                 setError(err instanceof Error ? err.message : 'Unknown error');
+                setToast({ message: `Erro ao excluir webhook: ${err instanceof Error ? err.message : 'Unknown error'}`, type: 'error' });
             }
+        } finally {
+            setDeleting(false);
+            setWebhookIdToDelete(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setShowDeleteConfirmModal(false);
+        setWebhookIdToDelete(null);
     };
 
     const handleViewHistory = async (webhook: Webhook) => {
@@ -590,6 +614,19 @@ export default function Webhooks() {
                         </div>
                     </div>
                 )}
+
+                {/* Delete Confirmation Modal */}
+                <ConfirmModal
+                    isOpen={showDeleteConfirmModal}
+                    onClose={handleCancelDelete}
+                    onConfirm={handleConfirmDelete}
+                    title="Excluir Webhook"
+                    description="Tem certeza que deseja excluir este webhook? Esta ação não pode ser desfeita."
+                    confirmText="Excluir"
+                    cancelText="Cancelar"
+                    isLoading={deleting}
+                    variant="danger"
+                />
         </>
     );
 }

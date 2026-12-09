@@ -17,9 +17,6 @@ Object.defineProperty(window, 'localStorage', {
     writable: true,
 });
 
-// Mock window.confirm
-window.confirm = vi.fn(() => true);
-
 // Mock fetch
 global.fetch = vi.fn();
 
@@ -133,7 +130,6 @@ describe('Webhooks Page - Loading & Display', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockLocalStorage.getItem.mockReturnValue('mock-token');
-        window.confirm.mockReturnValue(true);
     });
 
     it('renders the page content', () => {
@@ -249,7 +245,6 @@ describe('Webhooks Page - Interactions', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockLocalStorage.getItem.mockReturnValue('mock-token');
-        window.confirm.mockReturnValue(true);
     });
 
     const waitForLoading = async () => {
@@ -422,12 +417,12 @@ describe('Webhooks Page - Interactions', () => {
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 
-    it('deletes a webhook when delete button is clicked', async () => {
+    it('deletes a webhook when delete button is clicked and confirmed', async () => {
         mockFetchSuccess(mockWebhooks);
         renderWithRouter();
         await waitForLoading();
 
-        // Find and click delete button for first webhook
+        // Find and click delete button for first webhook (the one with text-red-600 class)
         const deleteButtons = screen.getAllByRole('button', { name: 'Excluir' });
         expect(deleteButtons.length).toBeGreaterThan(0);
 
@@ -435,6 +430,12 @@ describe('Webhooks Page - Interactions', () => {
         mockFetchSuccess({}, true);
 
         await userEvent.click(deleteButtons[0]);
+
+        // Confirm deletion in the modal (the one with bg-red-600 class)
+        const confirmButton = screen.getAllByRole('button', { name: 'Excluir' }).find(btn =>
+            btn.className.includes('bg-red-600')
+        );
+        await userEvent.click(confirmButton!);
 
         // Wait for webhook to be removed
         await waitFor(() => {
@@ -464,6 +465,12 @@ describe('Webhooks Page - Interactions', () => {
         mockFetchError(500, 'Failed to delete', true);
 
         await userEvent.click(deleteButtons[0]);
+
+        // Confirm deletion in the modal (the one with bg-red-600 class)
+        const confirmButton = screen.getAllByRole('button', { name: 'Excluir' }).find(btn =>
+            btn.className.includes('bg-red-600')
+        );
+        await userEvent.click(confirmButton!);
 
         await waitFor(() => {
             expect(screen.getByText('Failed to delete')).toBeInTheDocument();
@@ -699,7 +706,6 @@ describe('Webhooks Page - Delivery History', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockLocalStorage.getItem.mockReturnValue('mock-token');
-        window.confirm.mockReturnValue(true);
     });
 
     const mockDeliveries = [
