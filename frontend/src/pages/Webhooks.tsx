@@ -109,7 +109,8 @@ export default function Webhooks() {
                         const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData ? String(errorData.message) : `Error ${res2.status}: ${res2.statusText}`;
                         throw new Error(errorMessage);
                     }
-                    setToast({ message: `Evento de teste enviado! Status: ${res2.status}`, type: 'success' });
+                    setToast({ message: 'Evento de teste enviado com sucesso. Verifique o histórico de entregas ou o seu endpoint.', type: 'success' });
+                    fetchWebhooks();
                     return;
                 }
                 const errorData = await safeJson(res);
@@ -117,7 +118,8 @@ export default function Webhooks() {
                 throw new Error(errorMessage);
             }
 
-            setToast({ message: `Evento de teste enviado! Status: ${res.status}`, type: 'success' });
+            setToast({ message: 'Evento de teste enviado com sucesso. Verifique o histórico de entregas ou o seu endpoint.', type: 'success' });
+            fetchWebhooks();
         } catch (err) {
             if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
                 const errorMessage = err.message;
@@ -279,7 +281,7 @@ export default function Webhooks() {
                 {/* Webhooks Table */}
                 <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
                     <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700" role="table">
+                        <table className="min-w-full min-w-[800px] divide-y divide-slate-200 dark:divide-slate-700" role="table">
                             <thead className="bg-slate-50 dark:bg-slate-900/50">
                                 <tr>
                                     <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">URL</th>
@@ -305,8 +307,8 @@ export default function Webhooks() {
                                 ) : (
                                     webhooks.map((wh) => (
                                         <tr key={wh.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                            <td className="px-6 py-4">
-                                                <div className="text-sm text-slate-900 dark:text-white font-mono break-all max-w-md">{wh.url}</div>
+                                            <td className="px-6 py-4 max-w-xs">
+                                                <div className="text-sm text-slate-900 dark:text-white font-mono truncate" title={wh.url}>{wh.url}</div>
                                             </td>
                                             <td className="px-6 py-4">
                                                 <div className="text-sm text-slate-700 dark:text-slate-300 flex flex-wrap gap-1">
