@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -210,6 +212,7 @@ type Proxy struct {
 	gatewayTimeout     atomic.Uint64 // Gateway timeout (504) requests counter
 	corsConfig         *CORSConfig
 	securityHeadersConfig *SecurityHeadersConfig
+	statusCache        *statusCache
 }
 
 // NewProxy creates a new Proxy with the given Resolver, RateLimiter, Logger, and Timeout.
@@ -226,6 +229,7 @@ func NewProxy(resolver Resolver, limiter RateLimiter, logger *slog.Logger, timeo
 		timeout:               timeout,
 		corsConfig:            corsConfig,
 		securityHeadersConfig: securityHeadersConfig,
+		statusCache:           newStatusCache(15 * time.Second),
 	}
 }
 
@@ -240,6 +244,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/metrics" {
 			p.serveMetrics(w)
 			p.logRequest(r, http.StatusOK, start)
+			return
+		}
+
+		// 2. Handle the status endpoint with cache and cloudmonitor fetch
+		if r.URL.Path == "/api/status" {
+			status := p.serveStatus(w, r)
+			p.logRequest(r, status, start)
 			return
 		}
 
@@ -375,4 +386,96 @@ func (p *Proxy) logRequest(r *http.Request, status int, start time.Time) {
 		"duration_ms", duration.Milliseconds(),
 		"tenant", r.Host,
 	)
+}
+// statusCache holds a cached status fetch with a mutex for thread-safe access.
+type statusCache struct {
+	data     []byte
+	expiresAt time.Time
+	mu        sync.RWMutex
+}
+
+// newStatusCache creates a new status cache with the given duration.
+func newStatusCache(duration time.Duration) *statusCache {
+	return &statusCache{
+		expiresAt: time.Now().Add(duration),
+	}
+}
+
+// get returns the cached data if not expired, otherwise returns nil.
+func (sc *statusCache) get() ([]byte, bool) {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if time.Now().After(sc.expiresAt) {
+		return nil, false
+	}
+	return sc.data, true
+}
+
+// set updates the cache with new data.
+func (sc *statusCache) set(data []byte) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.data = data
+	sc.expiresAt = time.Now().Add(15 * time.Second) // 15s cache TTL
+}
+
+// serveStatus handles GET /api/status by fetching from cloudmonitor with cache and timeout.
+// Returns the HTTP status code that was sent.
+func (p *Proxy) serveStatus(w http.ResponseWriter, r *http.Request) int {
+	// Check cache first
+	if cached, ok := p.statusCache.get(); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cached)
+		p.logger.Info("serving status from cache")
+		return http.StatusOK
+	}
+
+	// Fetch from cloudmonitor with short timeout
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8085/status", nil)
+	if err != nil {
+		p.logger.Error("failed to create status request", "error", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"service unavailable"}`))
+		return http.StatusServiceUnavailable
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		// Timeout or connection refused - return 503
+		// Check if it was a context deadline exceeded
+		if ctx.Err() == context.DeadlineExceeded {
+			p.logger.Warn("cloudmonitor status request timed out")
+		} else {
+			p.logger.Warn("cloudmonitor status request failed", "error", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"service unavailable"}`))
+		return http.StatusServiceUnavailable
+	}
+	defer resp.Body.Close()
+
+	// Read the response body
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		p.logger.Error("failed to read cloudmonitor status response", "error", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"service unavailable"}`))
+		return http.StatusServiceUnavailable
+	}
+
+	// Return the status from cloudmonitor
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+
+	// Update the cache
+	p.statusCache.set(body)
+	return http.StatusOK
 }

@@ -16,6 +16,27 @@ import {
 } from 'recharts';
 import { useObservabilityMetrics } from '../lib/observabilityApi';
 
+// Service names used for the status endpoint
+const BookmarksAPI = 'bookmarks-api';
+const NuntixWeb = 'nuntix-web';
+const WebhookDispatcher = 'webhook-dispatcher';
+
+// Interface for service status from /api/status
+interface ServiceStatus {
+    name: string;
+    status: 'up' | 'down' | 'degraded';
+    latencyMs: number;
+    availability24h: number; // percentage
+    healthy: boolean;
+}
+
+// Interface for the overall system status response
+interface SystemStatusResponse {
+    services: Record<string, ServiceStatus>;
+    timestamp: number;
+    overallStatus: 'healthy' | 'degraded' | 'unhealthy';
+}
+
 interface UsageData {
     plan: 'free' | 'pro';
     subscription_ends_at: string | null;
@@ -53,6 +74,36 @@ export default function Dashboard() {
         pollingIntervalMs: 30000,
         enabled: true,
     });
+
+    // System status
+    const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
+    const [systemStatusLoading, setSystemStatusLoading] = useState(true);
+
+    useEffect(() => {
+        async function fetchSystemStatus() {
+            try {
+                setSystemStatusLoading(true);
+                const res = await api.get('/api/status');
+
+                if (!res.ok) {
+                    throw new Error(`Error ${res.status}: ${res.statusText}`);
+                }
+
+                const data = await safeJson<SystemStatusResponse>(res);
+                setSystemStatus(data);
+            } catch (err) {
+                console.error('Failed to fetch system status:', err);
+            } finally {
+                setSystemStatusLoading(false);
+            }
+        }
+
+        fetchSystemStatus();
+
+        // Refresh every 15 seconds (matching the backend cache TTL)
+        const interval = setInterval(fetchSystemStatus, 15000);
+        return () => clearInterval(interval);
+    }, []);
 
     // Check for new API key in sessionStorage on mount
     useEffect(() => {
@@ -236,6 +287,64 @@ export default function Dashboard() {
                         Gerencie suas APIs, monitore webhooks e controle o uso do seu plano.
                     </p>
                 </div>
+
+                {/* System Status Section */}
+                {systemStatusLoading ? (
+                    <div className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <div className="flex items-center gap-4 animate-pulse">
+                            <div className="w-8 h-8 bg-slate-200 dark:bg-slate-700 rounded-xl" />
+                            <div>
+                                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Status do Sistema</p>
+                                <p className="text-2xl font-bold text-slate-900 dark:text-white">Verificando...</p>
+                            </div>
+                        </div>
+                    </div>
+                ) : systemStatus ? (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        {[BookmarksAPI, NuntixWeb, WebhookDispatcher].map((service) => {
+                            const svc = systemStatus.services[service];
+                            const isHealthy = svc?.status === 'up';
+                            const statusClass = isHealthy
+                                ? 'bg-green-100 dark:bg-green-900/30'
+                                : 'bg-red-100 dark:bg-red-900/30';
+                            const statusTextColor = isHealthy
+                                ? 'text-green-600 dark:text-green-400'
+                                : 'text-red-600 dark:text-red-400';
+                            const statusLabel = svc?.status === 'up' ? 'UP' : svc?.status === 'degraded' ? 'DEGRADED' : 'DOWN';
+
+                            return (
+                                <div key={service} className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
+                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${statusClass}`}>
+                                        <svg className={`w-6 h-6 ${statusTextColor} fill-none stroke-current`} strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                        </svg>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{service}</p>
+                                        <p className="text-3xl font-bold text-slate-900 dark:text-white mt-1">{statusLabel}</p>
+                                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{svc?.latencyMs ? `${svc.latencyMs} ms` : '--'} <span className="text-slate-500 dark:text-slate-400/50">latência</span></p>
+                                        <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-2">
+                                            <div
+                                                role="progressbar"
+                                                aria-label="Disponibilidade 24h"
+                                                aria-valuenow={svc?.availability24h ?? 0}
+                                                aria-valuemin={0}
+                                                aria-valuemax={100}
+                                                className="h-full bg-green-600 rounded-full transition-all duration-300"
+                                                style={{ width: `${svc?.availability24h ?? 0}%` }}
+                                            ></div>
+                                        </div>
+                                        <span className="text-sm font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">{svc?.availability24h ?? 0}% disponibilidade 24h</span>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700" role="alert">
+                        Erro ao carregar status do sistema: verifique se o cloudmonitor está disponível
+                    </div>
+                )}
 
                 {error && (
                     <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md text-red-700" role="alert">
