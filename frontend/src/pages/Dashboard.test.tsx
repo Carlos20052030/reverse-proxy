@@ -52,6 +52,10 @@ reverse_proxy_gateway_timeout_total 3
 // Create a mock fetch that returns different responses based on URL
 function createMockFetch(billingData = mockUsageDataFree, billingError = false) {
     return vi.fn((url: string) => {
+        if (url.includes('/api/status')) {
+            return Promise.resolve(statusFromUrl(url));
+        }
+
         if (url.includes('/api/billing/usage')) {
             if (billingError) {
                 return Promise.resolve({
@@ -97,7 +101,45 @@ function createMockFetch(billingData = mockUsageDataFree, billingError = false) 
     });
 }
 
+function statusFromUrl(url: string) {
+    if (url.includes('/api/status')) {
+        // Status endpoint - returns basic status, no auth required
+        return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            headers: {
+                get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+            },
+            json: () => Promise.resolve({
+                overallStatus: 'healthy',
+                services: {
+                    'bookmarks-api': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
+                    'nuntix-web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
+                    'webhook-dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                },
+                timestamp: Date.now(),
+            }),
+            text: () => Promise.resolve(JSON.stringify({
+                overallStatus: 'healthy',
+                services: {
+                    'bookmarks-api': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
+                    'nuntix-web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
+                    'webhook-dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                },
+                timestamp: Date.now(),
+            })),
+        };
+    }
+    return {
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+    };
+}
+
 const renderWithRouter = (fetchMock = createMockFetch()) => {
+
     mockLocalStorage.getItem.mockReturnValue('mock-token');
     global.fetch = fetchMock;
     return render(
@@ -231,17 +273,19 @@ describe('Dashboard Page - Auth', () => {
             </BrowserRouter>
         );
 
-        // Should call both /api/billing/usage and /metrics
-        expect(global.fetch).toHaveBeenCalledTimes(2);
+        // Should call /api/status, /api/billing/usage and /metrics
+        expect(global.fetch).toHaveBeenCalledTimes(3);
+        // Should not have Authorization header on any call
+        ;(global.fetch as any).mock.calls.forEach((call: any) => {
+            expect(call[1].headers.Authorization).toBeUndefined();
+        });
+        // Check /api/billing/usage has correct method and Content-Type
         expect(global.fetch).toHaveBeenCalledWith('/api/billing/usage', expect.objectContaining({
             method: 'GET',
             headers: expect.objectContaining({
                 'Content-Type': 'application/json',
             }),
         }));
-        // Should not have Authorization header
-        const call = (global.fetch as any).mock.calls[0];
-        expect(call[1].headers.Authorization).toBeUndefined();
     });
 });
 
