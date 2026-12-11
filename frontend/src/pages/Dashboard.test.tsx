@@ -114,18 +114,18 @@ function statusFromUrl(url: string) {
             json: () => Promise.resolve({
                 overallStatus: 'healthy',
                 services: {
-                    'Bookmarks API': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
-                    'Nuntix Web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
-                    'Webhook Dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                    'Bookmarks API': { lastStatus: 'up', lastLatencyMs: 42, uptime24hPercent: 99.9, healthy: true },
+                    'Nuntix Web': { lastStatus: 'up', lastLatencyMs: 23, uptime24hPercent: 99.5, healthy: true },
+                    'Webhook Dispatcher': { lastStatus: 'up', lastLatencyMs: 15, uptime24hPercent: 99.7, healthy: true },
                 },
                 timestamp: Date.now(),
             }),
             text: () => Promise.resolve(JSON.stringify({
                 overallStatus: 'healthy',
                 services: {
-                    'Bookmarks API': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
-                    'Nuntix Web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
-                    'Webhook Dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                    'Bookmarks API': { lastStatus: 'up', lastLatencyMs: 42, uptime24hPercent: 99.9, healthy: true },
+                    'Nuntix Web': { lastStatus: 'up', lastLatencyMs: 23, uptime24hPercent: 99.5, healthy: true },
+                    'Webhook Dispatcher': { lastStatus: 'up', lastLatencyMs: 15, uptime24hPercent: 99.7, healthy: true },
                 },
                 timestamp: Date.now(),
             })),

@@ -31,9 +31,14 @@ const API_SERVICE_MAP: Record<string, string> = {
 
 interface ServiceStatus {
     name: string;
-    status: 'up' | 'down' | 'degraded';
-    latencyMs: number;
-    availability24h: number; // percentage
+    // Snake_case from real API: last_status, last_latency_ms, uptime_24h_percent
+    last_status?: 'up' | 'down' | 'degraded';
+    last_latency_ms?: number;
+    uptime_24h_percent?: number; // percentage
+    // CamelCase fallback (original format)
+    status?: 'up' | 'down' | 'degraded';
+    lastLatencyMs?: number;
+    uptime24hPercent?: number; // percentage
     healthy: boolean;
 }
 
@@ -41,7 +46,7 @@ interface ServiceStatus {
 interface SystemStatusResponse {
     services: Record<string, ServiceStatus>;
     timestamp: number;
-    overallStatus: 'healthy' | 'degraded' | 'unhealthy';
+    overallStatus?: 'healthy' | 'degraded' | 'unhealthy';
 }
 
 interface UsageData {
@@ -312,14 +317,19 @@ export default function Dashboard() {
                             // Look up using the API response key (with spaces)
                             const apiKey = API_SERVICE_MAP[service];
                             const svc = systemStatus.services[apiKey];
-                            const isHealthy = svc?.status === 'up';
+                            // Accept both snake_case (real API) and camelCase (fallback) from API response
+                            const rawStatus = svc?.last_status ?? svc?.lastStatus ?? svc?.status;
+                            const latencyMs = svc?.last_latency_ms ?? svc?.lastLatencyMs ?? svc?.latencyMs;
+                            const uptimePercent = svc?.uptime_24h_percent ?? svc?.uptime24hPercent ?? svc?.availability24h;
+                            const normalizedStatus = rawStatus?.toLowerCase();
+                            const isHealthy = normalizedStatus === 'up';
                             const statusClass = isHealthy
                                 ? 'bg-green-100 dark:bg-green-900/30'
                                 : 'bg-red-100 dark:bg-red-900/30';
                             const statusTextColor = isHealthy
                                 ? 'text-green-600 dark:text-green-400'
                                 : 'text-red-600 dark:text-red-400';
-                            const statusLabel = svc?.status === 'up' ? 'UP' : svc?.status === 'degraded' ? 'DEGRADED' : 'DOWN';
+                            const statusLabel = normalizedStatus === 'up' ? 'UP' : normalizedStatus === 'degraded' ? 'DEGRADED' : 'DOWN';
 
                             return (
                                 <div key={service} className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
@@ -331,19 +341,19 @@ export default function Dashboard() {
                                     <div>
                                         <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{service}</p>
                                         <p className="text-3xl font-bold text-slate-900 dark:text-white mt-1">{statusLabel}</p>
-                                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{svc?.latencyMs ? `${svc.latencyMs} ms` : '--'} <span className="text-slate-500 dark:text-slate-400/50">latência</span></p>
+                                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{latencyMs ? `${latencyMs} ms` : '--'} <span className="text-slate-500 dark:text-slate-400/50">latência</span></p>
                                         <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-2">
                                             <div
                                                 role="progressbar"
                                                 aria-label="Disponibilidade 24h"
-                                                aria-valuenow={svc?.availability24h ?? 0}
+                                                aria-valuenow={uptimePercent ?? 0}
                                                 aria-valuemin={0}
                                                 aria-valuemax={100}
                                                 className="h-full bg-green-600 rounded-full transition-all duration-300"
-                                                style={{ width: `${svc?.availability24h ?? 0}%` }}
+                                                style={{ width: `${uptimePercent ?? 0}%` }}
                                             ></div>
                                         </div>
-                                        <span className="text-sm font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">{svc?.availability24h ?? 0}% disponibilidade 24h</span>
+                                        <span className="text-sm font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">{uptimePercent ?? 0}% disponibilidade 24h</span>
                                     </div>
                                 </div>
                             );
