@@ -318,9 +318,9 @@ export default function Dashboard() {
                             const apiKey = API_SERVICE_MAP[service];
                             const svc = systemStatus.services[apiKey];
                             // Accept both snake_case (real API) and camelCase (fallback) from API response
-                            const rawStatus = svc?.last_status ?? svc?.lastStatus ?? svc?.status;
-                            const latencyMs = svc?.last_latency_ms ?? svc?.lastLatencyMs ?? svc?.latencyMs;
-                            const uptimePercent = svc?.uptime_24h_percent ?? svc?.uptime24hPercent ?? svc?.availability24h;
+                            const rawStatus = svc?.last_status ?? svc?.status;
+                            const latencyMs = svc?.last_latency_ms ?? svc?.lastLatencyMs;
+                            const uptimePercent = svc?.uptime_24h_percent ?? svc?.uptime24hPercent;
                             const normalizedStatus = rawStatus?.toLowerCase();
                             const isHealthy = normalizedStatus === 'up';
                             const statusClass = isHealthy
