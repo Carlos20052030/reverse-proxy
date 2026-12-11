@@ -17,11 +17,18 @@ import {
 import { useObservabilityMetrics } from '../lib/observabilityApi';
 
 // Service names used for the status endpoint
+// These internal keys map to the API response keys (with spaces) via SERVICE_MAP
 const BookmarksAPI = 'bookmarks-api';
 const NuntixWeb = 'nuntix-web';
 const WebhookDispatcher = 'webhook-dispatcher';
 
-// Interface for service status from /api/status
+// Reverse mapping: from internal keys to API display names
+const API_SERVICE_MAP: Record<string, string> = {
+    [BookmarksAPI]: 'Bookmarks API',
+    [NuntixWeb]: 'Nuntix Web',
+    [WebhookDispatcher]: 'Webhook Dispatcher',
+};
+
 interface ServiceStatus {
     name: string;
     status: 'up' | 'down' | 'degraded';
@@ -302,7 +309,9 @@ export default function Dashboard() {
                 ) : systemStatus ? (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                         {[BookmarksAPI, NuntixWeb, WebhookDispatcher].map((service) => {
-                            const svc = systemStatus.services[service];
+                            // Look up using the API response key (with spaces)
+                            const apiKey = API_SERVICE_MAP[service];
+                            const svc = systemStatus.services[apiKey];
                             const isHealthy = svc?.status === 'up';
                             const statusClass = isHealthy
                                 ? 'bg-green-100 dark:bg-green-900/30'

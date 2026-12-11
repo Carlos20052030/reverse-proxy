@@ -114,18 +114,18 @@ function statusFromUrl(url: string) {
             json: () => Promise.resolve({
                 overallStatus: 'healthy',
                 services: {
-                    'bookmarks-api': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
-                    'nuntix-web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
-                    'webhook-dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                    'Bookmarks API': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
+                    'Nuntix Web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
+                    'Webhook Dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
                 },
                 timestamp: Date.now(),
             }),
             text: () => Promise.resolve(JSON.stringify({
                 overallStatus: 'healthy',
                 services: {
-                    'bookmarks-api': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
-                    'nuntix-web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
-                    'webhook-dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
+                    'Bookmarks API': { status: 'up', latencyMs: 42, availability24h: 99.9, healthy: true },
+                    'Nuntix Web': { status: 'up', latencyMs: 23, availability24h: 99.5, healthy: true },
+                    'Webhook Dispatcher': { status: 'up', latencyMs: 15, availability24h: 99.7, healthy: true },
                 },
                 timestamp: Date.now(),
             })),
