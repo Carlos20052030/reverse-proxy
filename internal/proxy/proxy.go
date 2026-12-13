@@ -397,7 +397,7 @@ type statusCache struct {
 // newStatusCache creates a new status cache with the given duration.
 func newStatusCache(duration time.Duration) *statusCache {
 	return &statusCache{
-		expiresAt: time.Now().Add(duration),
+		expiresAt: time.Now().Add(-duration),
 	}
 }
 
@@ -406,6 +406,9 @@ func (sc *statusCache) get() ([]byte, bool) {
 	sc.mu.RLock()
 	defer sc.mu.RUnlock()
 	if time.Now().After(sc.expiresAt) {
+		return nil, false
+	}
+	if len(sc.data) == 0 {
 		return nil, false
 	}
 	return sc.data, true

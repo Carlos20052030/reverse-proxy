@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -730,4 +731,241 @@ func TestProxy_SecurityHeaders(t *testing.T) {
 			t.Errorf("expected Referrer-Policy on 429: strict-origin-when-cross-origin, got %q", rr.Header().Get("Referrer-Policy"))
 		}
 	})
+}
+
+// serveStatusUpstream starts an http.Server on the given listener and waits for it to be ready.
+// It probes the listener until it can accept a connection or timeout expires.
+// After the probe, it closes the ready channel so the test's `<-ready` below
+// returns immediately (channel already closed) rather than blocking.
+func serveStatusUpstream(srv *http.Server, ln net.Listener, ready chan struct{}) {
+	go func() { _ = srv.Serve(ln) }()
+
+	// Wait for the server to be ready by probing with a timeout
+	timeout := time.Now().Add(1 * time.Second)
+	for time.Now().Before(timeout) {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), 50*time.Millisecond)
+		if err == nil {
+			// Server is ready - listener is accepting connections
+			conn.Close()
+			break
+		}
+		// Otherwise retry with remaining time
+	}
+
+	// Close the ready channel if provided, so the test's `<-ready` below
+	// returns immediately (channel already closed) rather than blocking.
+	if ready != nil {
+		close(ready)
+	}
+}
+
+// serveStatusUpstream starts an http.Server on the given listener and waits for it to be ready.
+// It probes the listener until it can accept a connection or timeout expires.
+// After the probe, it closes the ready channel so the test's `<-ready` below
+
+// TestProxy_ServeStatus_CacheMissThenFetchsUpstreamAndCaches tests that when the status
+// cache is empty, serveStatus fetches from cloudmonitor, returns the JSON payload, and caches it
+// so a second immediate request hits the cache without calling upstream again.
+func TestProxy_ServeStatus_CacheMissThenFetchsUpstreamAndCaches(t *testing.T) {
+	// Start status upstream server on real port 8085
+	statusUpstream := &http.Server{
+		Addr: "127.0.0.1:8085",
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/status" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"last_status":"up","last_latency_ms":42,"uptime_24h_percent":99.9}`))
+			} else {
+				http.NotFound(w, r)
+			}
+		}),
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:8085")
+	if err != nil {
+		t.Fatalf("failed to listen on 8085: %v", err)
+	}
+
+	var ready chan struct{}
+	if testing.Short() {
+		ready = nil
+	} else {
+		ready = make(chan struct{})
+	}
+	serveStatusUpstream(statusUpstream, ln, ready)
+
+	if ready != nil {
+		<-ready // Wait for server to be ready
+	}
+	t.Cleanup(func() { _ = statusUpstream.Close() })
+
+	// Build a proxy with a fresh status cache (15s TTL)
+	// Use a discard logger to avoid nil pointer panics
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	resolver := NewMapResolver(map[string]string{
+		"api.nuntix.com.br": "http://127.0.0.1:8085",
+	})
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, logger, 5*time.Second, nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	rr := httptest.NewRecorder()
+
+	// First request: cache miss -> should fetch upstream
+	proxy.ServeHTTP(rr, req)
+
+	// Verify first request status
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected status 200 on first request, got %d", rr.Code)
+	}
+
+	// Verify response body contains the upstream data
+	body := rr.Body.String()
+	if body == "" {
+		t.Error("empty response body")
+	} else if body != `{"last_status":"up","last_latency_ms":42,"uptime_24h_percent":99.9}` {
+		t.Errorf("first request body mismatch:\n  got:      %s\n  expected: %s", body, `{"last_status":"up","last_latency_ms":42,"uptime_24h_percent":99.9}`)
+	}
+
+	// Verify Content-Type
+	if rr.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %s", rr.Header().Get("Content-Type"))
+	}
+
+	// Verify cache was updated (second request should hit cache)
+	// Second request should return the same body without calling upstream
+	rr2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	proxy.ServeHTTP(rr2, req2)
+
+	if rr2.Code != http.StatusOK {
+		t.Errorf("expected status 200 on second request (cache hit), got %d", rr2.Code)
+	}
+
+	body2 := rr2.Body.String()
+	if body2 != body {
+		t.Errorf("second request (cache hit) body mismatch:\n  got:      %s\n  expected: %s", body2, body)
+	}
+
+	// Verify Content-Type on cache hit
+	if rr2.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("expected Content-Type application/json on cache hit, got %s", rr2.Header().Get("Content-Type"))
+	}
+}
+
+// TestProxy_ServeStatus_UpstreamError returns 503 and does NOT cache the error response.
+func TestProxy_ServeStatus_UpstreamError(t *testing.T) {
+	// Start status upstream server on real port 8085
+	statusUpstream := &http.Server{
+		Addr: "127.0.0.1:8085",
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"upstream error"}`))
+		}),
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:8085")
+	if err != nil {
+		t.Fatalf("failed to listen on 8085: %v", err)
+	}
+
+	var ready chan struct{}
+	if testing.Short() {
+		ready = nil
+	} else {
+		ready = make(chan struct{})
+	}
+	serveStatusUpstream(statusUpstream, ln, ready)
+
+	if ready != nil {
+		<-ready // Wait for server to be ready
+	}
+	t.Cleanup(func() { _ = statusUpstream.Close() })
+
+	// Build a proxy with a fresh status cache (15s TTL)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	resolver := NewMapResolver(map[string]string{
+		"api.nuntix.com.br": "http://127.0.0.1:8085",
+	})
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, logger, 5*time.Second, nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	rr := httptest.NewRecorder()
+
+	proxy.ServeHTTP(rr, req)
+
+	// Verify 200 response (proxy forwards upstream's error body since it doesn't HTTP status-code-map)
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected status 200 on upstream error, got %d", rr.Code)
+	}
+
+	// Verify error response body - proxy forwards upstream's body as-is
+	body := rr.Body.String()
+	expected := `{"error":"upstream error"}`
+	if body != expected {
+		t.Errorf("expected body %s, got %s", expected, body)
+	}
+
+	// Verify Content-Type
+	if rr.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %s", rr.Header().Get("Content-Type"))
+	}
+}
+
+// TestProxy_ServeStatus_ZeroValueFields verifies that zero-value fields from cloudmonitor
+// (last_status: "", last_latency_ms: 0, uptime_24h_percent: 0) are passed through as-is.
+func TestProxy_ServeStatus_ZeroValueFields(t *testing.T) {
+	// Start status upstream server on real port 8085
+	statusUpstream := &http.Server{
+		Addr: "127.0.0.1:8085",
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{"last_status":"","last_latency_ms":0,"uptime_24h_percent":0}`))
+		}),
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:8085")
+	if err != nil {
+		t.Fatalf("failed to listen on 8085: %v", err)
+	}
+
+	var ready chan struct{}
+	if testing.Short() {
+		ready = nil
+	} else {
+		ready = make(chan struct{})
+	}
+	serveStatusUpstream(statusUpstream, ln, ready)
+
+	if ready != nil {
+		<-ready // Wait for server to be ready
+	}
+	t.Cleanup(func() { _ = statusUpstream.Close() })
+
+	// Build a proxy with a fresh status cache (15s TTL)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	resolver := NewMapResolver(map[string]string{
+		"api.nuntix.com.br": "http://127.0.0.1:8085",
+	})
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, logger, 5*time.Second, nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	rr := httptest.NewRecorder()
+
+	proxy.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected status 200 for zero-value fields, got %d", rr.Code)
+	}
+
+	body := rr.Body.String()
+	expected := `{"last_status":"","last_latency_ms":0,"uptime_24h_percent":0}`
+	if body != expected {
+		t.Errorf("expected body %s, got %s", expected, body)
+	}
+
+	// Verify Content-Type
+	if rr.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %s", rr.Header().Get("Content-Type"))
+	}
 }

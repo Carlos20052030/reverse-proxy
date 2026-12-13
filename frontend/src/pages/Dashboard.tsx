@@ -321,15 +321,16 @@ export default function Dashboard() {
                             const rawStatus = svc?.last_status ?? svc?.status;
                             const latencyMs = svc?.last_latency_ms ?? svc?.lastLatencyMs;
                             const uptimePercent = svc?.uptime_24h_percent ?? svc?.uptime24hPercent;
-                            const normalizedStatus = rawStatus?.toLowerCase();
+                            const rawStatusValue = rawStatus ?? '';
+const normalizedStatus = rawStatusValue.toLowerCase();
                             const isHealthy = normalizedStatus === 'up';
                             const statusClass = isHealthy
                                 ? 'bg-green-100 dark:bg-green-900/30'
-                                : 'bg-red-100 dark:bg-red-900/30';
+                                : normalizedStatus === '' ? 'bg-slate-100 dark:bg-slate-800/30' : 'bg-red-100 dark:bg-red-900/30';
                             const statusTextColor = isHealthy
                                 ? 'text-green-600 dark:text-green-400'
-                                : 'text-red-600 dark:text-red-400';
-                            const statusLabel = normalizedStatus === 'up' ? 'UP' : normalizedStatus === 'degraded' ? 'DEGRADED' : 'DOWN';
+                                : normalizedStatus === '' ? 'text-slate-500 dark:text-slate-400' : 'text-red-600 dark:text-red-400';
+                            const statusLabel = normalizedStatus === 'up' ? 'UP' : normalizedStatus === 'degraded' ? 'DEGRADED' : normalizedStatus === '' ? 'PENDING' : 'DOWN';
 
                             return (
                                 <div key={service} className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm">
@@ -341,7 +342,7 @@ export default function Dashboard() {
                                     <div>
                                         <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{service}</p>
                                         <p className="text-3xl font-bold text-slate-900 dark:text-white mt-1">{statusLabel}</p>
-                                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{latencyMs ? `${latencyMs} ms` : '--'} <span className="text-slate-500 dark:text-slate-400/50">latência</span></p>
+                                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">{latencyMs != null && latencyMs !== undefined ? `${latencyMs} ms` : '--'} <span className="text-slate-500 dark:text-slate-400/50">latência</span></p>
                                         <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-2">
                                             <div
                                                 role="progressbar"
