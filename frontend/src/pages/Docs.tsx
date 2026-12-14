@@ -262,8 +262,8 @@ export default function Docs() {
                 { event: 'push', method: 'POST', path: '/bookmarks', desc: 'Disparado na criação de bookmark', dataFields: 'id, url, title, tags, created_at' },
                 { event: 'bookmark.updated', method: 'PUT', path: '/bookmarks/{id}', desc: 'Disparado na atualização de bookmark', dataFields: 'id, url, title, tags, created_at, updated_at' },
                 { event: 'bookmark.deleted', method: 'DELETE', path: '/bookmarks/{id}', desc: 'Disparado na exclusão de bookmark', dataFields: 'id (apenas o ID do bookmark removido)' },
-                { event: 'bookmark.tag_added', method: 'POST', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao anexar tag a bookmark', dataFields: 'bookmark_id, tag_id, tag_name' },
-                { event: 'bookmark.tag_removed', method: 'DELETE', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao remover tag de bookmark', dataFields: 'bookmark_id, tag_id' },
+                { event: 'bookmark.tag.added', method: 'POST', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao anexar tag a bookmark', dataFields: 'bookmark_id, tag_id, tag_name' },
+                { event: 'bookmark.tag.removed', method: 'DELETE', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao remover tag de bookmark', dataFields: 'bookmark_id, tag_id' },
               ].map((item) => (
                 <div key={item.event} className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
                   <div className="flex items-start gap-3">

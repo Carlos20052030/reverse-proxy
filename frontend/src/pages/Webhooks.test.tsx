@@ -271,8 +271,8 @@ describe('Webhooks Page - Interactions', () => {
         expect(modalContent.getByRole('checkbox', { name: /push/ })).toBeInTheDocument();
         expect(modalContent.getByRole('checkbox', { name: /bookmark\.updated/ })).toBeInTheDocument();
         expect(modalContent.getByRole('checkbox', { name: /bookmark\.deleted/ })).toBeInTheDocument();
-        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag_added/ })).toBeInTheDocument();
-        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag_removed/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag\.added/ })).toBeInTheDocument();
+        expect(modalContent.getByRole('checkbox', { name: /bookmark\.tag\.removed/ })).toBeInTheDocument();
     });
 
     it('closes modal when Cancel button is clicked', async () => {
@@ -328,8 +328,8 @@ describe('Webhooks Page - Interactions', () => {
         // Since the events are checkboxes, we need to uncheck the ones we don't want
         const bookmarkUpdatedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.updated/ }) as HTMLInputElement;
         const bookmarkDeletedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.deleted/ }) as HTMLInputElement;
-        const tagAddedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag_added/ }) as HTMLInputElement;
-        const tagRemovedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag_removed/ }) as HTMLInputElement;
+        const tagAddedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag\.added/ }) as HTMLInputElement;
+        const tagRemovedCheckbox = modalContent.getByRole('checkbox', { name: /bookmark\.tag\.removed/ }) as HTMLInputElement;
 
         // By default all are checked, so uncheck the ones we don't want
         if (bookmarkUpdatedCheckbox.checked) await userEvent.click(bookmarkUpdatedCheckbox);
@@ -398,7 +398,7 @@ describe('Webhooks Page - Interactions', () => {
         await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
 
         // Uncheck all events
-        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag\.added/, /bookmark\.tag\.removed/];
         for (const eventName of eventNames) {
             const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
             if (checkbox.checked) await userEvent.click(checkbox);
@@ -491,7 +491,7 @@ describe('Webhooks Page - Interactions', () => {
         await userEvent.clear(modalContent.getByLabelText('URL do Endpoint *'));
         await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
         // Keep push checked (default), uncheck others
-        const eventsToUncheck = [/bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        const eventsToUncheck = [/bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag\.added/, /bookmark\.tag\.removed/];
         for (const event of eventsToUncheck) {
             const checkbox = modalContent.getByRole('checkbox', { name: event }) as HTMLInputElement;
             if (checkbox.checked) await userEvent.click(checkbox);
@@ -590,7 +590,7 @@ describe('Webhooks Page - Interactions', () => {
         await userEvent.type(modalContent.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
 
         // Uncheck all events
-        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag\.added/, /bookmark\.tag\.removed/];
         for (const eventName of eventNames) {
             const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
             if (checkbox.checked) await userEvent.click(checkbox);
@@ -622,7 +622,7 @@ describe('Webhooks Page - Interactions', () => {
         const modalContent = within(modal);
 
         // First uncheck all events
-        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag\.added/, /bookmark\.tag\.removed/];
         for (const eventName of eventNames) {
             const checkbox = modalContent.getByRole('checkbox', { name: eventName }) as HTMLInputElement;
             if (checkbox.checked) await userEvent.click(checkbox);
@@ -655,7 +655,7 @@ describe('Webhooks Page - Interactions', () => {
         const modalContent = within(modal);
 
         // Verify all checked by default
-        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag_added/, /bookmark\.tag_removed/];
+        const eventNames = [/push/, /bookmark\.updated/, /bookmark\.deleted/, /bookmark\.tag\.added/, /bookmark\.tag\.removed/];
         for (const eventName of eventNames) {
             expect(modalContent.getByRole('checkbox', { name: eventName })).toBeChecked();
         }
