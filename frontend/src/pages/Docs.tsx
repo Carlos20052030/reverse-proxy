@@ -259,7 +259,7 @@ export default function Docs() {
 
             <div className="space-y-4 mb-6">
               {[
-                { event: 'push', method: 'POST', path: '/bookmarks', desc: 'Disparado na criação de bookmark', dataFields: 'id, url, title, tags, created_at' },
+                { event: 'bookmark.created', method: 'POST', path: '/bookmarks', desc: 'Disparado na criação de bookmark', dataFields: 'id, url, title, tags, created_at' },
                 { event: 'bookmark.updated', method: 'PUT', path: '/bookmarks/{id}', desc: 'Disparado na atualização de bookmark', dataFields: 'id, url, title, tags, created_at, updated_at' },
                 { event: 'bookmark.deleted', method: 'DELETE', path: '/bookmarks/{id}', desc: 'Disparado na exclusão de bookmark', dataFields: 'id (apenas o ID do bookmark removido)' },
                 { event: 'bookmark.tag.added', method: 'POST', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao anexar tag a bookmark', dataFields: 'bookmark_id, tag_id, tag_name' },
@@ -291,7 +291,7 @@ export default function Docs() {
             <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`{
   "id": "uuid-do-evento",
-  "type": "push",
+  "type": "bookmark.created",
   "user_id": "uuid-do-usuario",
   "occurred_at": "2026-12-06T15:11:18Z",
   "data": {

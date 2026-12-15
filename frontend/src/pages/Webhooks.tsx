@@ -1,6 +1,6 @@
 // Supported webhook events with descriptions
 const WEBHOOK_EVENTS = [
-    { value: 'push', label: 'push', description: 'Criação de bookmark (POST /bookmarks)' },
+    { value: 'bookmark.created', label: 'bookmark.created', description: 'Criação de bookmark (POST /bookmarks)' },
     { value: 'bookmark.updated', label: 'bookmark.updated', description: 'Atualização de bookmark (PUT /bookmarks/{id})' },
     { value: 'bookmark.deleted', label: 'bookmark.deleted', description: 'Exclusão de bookmark (DELETE /bookmarks/{id})' },
     { value: 'bookmark.tag.added', label: 'bookmark.tag.added', description: 'Tag anexada a bookmark (POST /bookmarks/{id}/tags/{tagID})' },
