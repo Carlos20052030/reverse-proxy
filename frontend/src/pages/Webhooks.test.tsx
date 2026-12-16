@@ -20,6 +20,12 @@ Object.defineProperty(window, 'localStorage', {
 // Mock fetch
 global.fetch = vi.fn();
 
+// Reset fetch mock after each test for proper test isolation
+afterEach(() => {
+    vi.resetAllMocks();
+    global.fetch = vi.fn();
+});
+
 const mockWebhooks = [
     {
         id: 'wh_1',
@@ -608,6 +614,51 @@ describe('Webhooks Page - Interactions', () => {
 
         // Modal should still be open
         expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('shows plan limit error in modal with link to /billing on 403', async () => {
+        mockFetchSuccess(mockWebhooks);
+        renderWithRouter();
+        await waitForLoading();
+
+        const newWebhookButton = screen.getByRole('button', { name: 'Novo Webhook' });
+        await userEvent.click(newWebhookButton);
+
+        // Fill form with URL and at least one event (push is checked by default)
+        await userEvent.clear(screen.getByLabelText('URL do Endpoint *'));
+        await userEvent.type(screen.getByLabelText('URL do Endpoint *'), 'https://new.example.com/webhook');
+
+        // Mock the POST failure with 403 plan limit - must be set BEFORE clicking submit
+        (global.fetch as any).mockResolvedValueOnce({
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            headers: {
+                get: (name: string) => {
+                    if (name.toLowerCase() === 'content-type') {
+                        return 'application/json';
+                    }
+                    return null;
+                },
+            },
+            json: () => Promise.resolve({ message: 'Plan limit reached' }),
+            text: () => Promise.resolve(JSON.stringify({ message: 'Plan limit reached' })),
+        });
+
+        const submitButton = screen.getByRole('button', { name: 'Criar Webhook' });
+        await userEvent.click(submitButton);
+
+        // Should show plan limit error message inside the modal
+        const modal = screen.getByRole('dialog', { name: 'Criar Novo Webhook' });
+        await waitFor(() => {
+            expect(modal).toBeInTheDocument();
+        });
+
+        // Check for error message in the modal
+        await screen.findByText('Limite de webhooks do plano atingido.');
+
+        // The link to /billing should be rendered inside the modal
+        await screen.findByRole('link', { name: /Fazer upgrade do plano/i });
     });
 
     it('selects all events when "Selecionar todos" is clicked', async () => {

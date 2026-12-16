@@ -10,7 +10,7 @@ const WEBHOOK_EVENTS = [
 type WebhookEventValue = typeof WEBHOOK_EVENTS[number]['value'];
 
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import webhooksApi, { safeJson, fetchDeliveries, type Delivery } from '../lib/webhooksApi';
 import ConfirmModal from '../components/ConfirmModal';
 
@@ -33,6 +33,7 @@ export default function Webhooks() {
     const [showModal, setShowModal] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [modalError, setModalError] = useState('');
+    const [isPlanLimitError, setIsPlanLimitError] = useState(false);
     const [newUrl, setNewUrl] = useState('');
     const [newEvents, setNewEvents] = useState<WebhookEventValue[]>(WEBHOOK_EVENTS.map(e => e.value));
     const [newSecret, setNewSecret] = useState('');
@@ -143,6 +144,7 @@ export default function Webhooks() {
         setIsSubmitting(true);
         setError('');
         setModalError('');
+        setIsPlanLimitError(false);
 
         // Validate at least one event is selected
         if (newEvents.length === 0) {
@@ -163,7 +165,8 @@ export default function Webhooks() {
 
                 // Handle 403 - plan limit reached
                 if (res.status === 403) {
-                    setModalError('Limite do plano atingido. Por favor, vá para /billing para atualizar seu plano.');
+                    setIsPlanLimitError(true);
+                    setModalError('Limite de webhooks do plano atingido.');
                     setIsSubmitting(false);
                     throw new Error('plan_limit_reached');
                 }
@@ -345,7 +348,7 @@ export default function Webhooks() {
                                             </td>
                                             <td className="px-3 py-3 max-w-[220px]">
                                                 <div className="text-xs text-slate-700 dark:text-slate-300 flex flex-wrap gap-1">
-                                                    {wh.subscriptions.map((event, idx) => (
+                                                    {(wh.subscriptions ?? []).map((event, idx) => (
                                                         <span key={idx} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
                                                             {event}
                                                         </span>
@@ -401,13 +404,23 @@ export default function Webhooks() {
                 {showModal && (
                     <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="modal-title">
                         <div className="flex min-h-full items-center justify-center p-4">
-                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={() => { setShowModal(false); setModalError(""); }} />
+                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={() => { setShowModal(false); setModalError(""); setIsPlanLimitError(false); }} />
                             <div className="relative w-full max-w-md bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all border border-slate-200 dark:border-slate-700">
                                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700">
                                     <h2 id="modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">Criar Novo Webhook</h2>
                                     {modalError && (
                                         <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300 text-sm">
                                             {modalError}
+                                            {isPlanLimitError && (
+                                                <div className="mt-2">
+                                                    <Link
+                                                        to="/billing"
+                                                        className="underline font-semibold ml-1 text-blue-600 dark:text-blue-400 hover underline"
+                                                    >
+                                                        Fazer upgrade do plano →
+                                                    </Link>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
@@ -511,6 +524,7 @@ export default function Webhooks() {
                                                 setNewEvents(WEBHOOK_EVENTS.map(e => e.value));
                                                 setNewSecret('');
                                                 setModalError("");
+                                                setIsPlanLimitError(false);
                                             }}
                                             className="px-4 py-2 border border-slate-300 text-slate-700 font-medium rounded-md hover:bg-slate-50 transition-colors dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
                                         >
