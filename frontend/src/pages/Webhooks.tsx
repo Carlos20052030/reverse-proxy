@@ -32,6 +32,7 @@ export default function Webhooks() {
     const [error, setError] = useState('');
     const [showModal, setShowModal] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [modalError, setModalError] = useState('');
     const [newUrl, setNewUrl] = useState('');
     const [newEvents, setNewEvents] = useState<WebhookEventValue[]>(WEBHOOK_EVENTS.map(e => e.value));
     const [newSecret, setNewSecret] = useState('');
@@ -141,11 +142,11 @@ export default function Webhooks() {
         e.preventDefault();
         setIsSubmitting(true);
         setError('');
+        setModalError('');
 
         // Validate at least one event is selected
         if (newEvents.length === 0) {
-            setError('Selecione pelo menos um evento para o webhook');
-            setIsSubmitting(false);
+            setModalError('Selecione pelo menos um evento para o webhook');
             return;
         }
 
@@ -159,6 +160,14 @@ export default function Webhooks() {
             if (!res.ok) {
                 const errorData = await safeJson(res);
                 const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData ? String(errorData.message) : 'Failed to create webhook';
+
+                // Handle 403 - plan limit reached
+                if (res.status === 403) {
+                    setModalError('Limite do plano atingido. Por favor, vá para /billing para atualizar seu plano.');
+                    setIsSubmitting(false);
+                    throw new Error('plan_limit_reached');
+                }
+
                 throw new Error(errorMessage);
             }
 
@@ -171,10 +180,10 @@ export default function Webhooks() {
             setNewEvents(WEBHOOK_EVENTS.map(e => e.value));
             setNewSecret('');
         } catch (err) {
-            // Ensure ANY error is displayed on screen
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+            // Ensure ANY error is displayed on screen (only for non-403 errors)
+            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login' && err.message !== 'plan_limit_reached') {
                 const errorMessage = err.message;
-                setError(errorMessage);
+                setModalError(errorMessage);
                 // Also log to console for debugging
                 console.error('Webhook creation failed:', err);
             }
@@ -392,10 +401,15 @@ export default function Webhooks() {
                 {showModal && (
                     <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="modal-title">
                         <div className="flex min-h-full items-center justify-center p-4">
-                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={() => setShowModal(false)} />
+                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={() => { setShowModal(false); setModalError(""); }} />
                             <div className="relative w-full max-w-md bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all border border-slate-200 dark:border-slate-700">
                                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700">
                                     <h2 id="modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">Criar Novo Webhook</h2>
+                                    {modalError && (
+                                        <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300 text-sm">
+                                            {modalError}
+                                        </div>
+                                    )}
                                 </div>
                                 <form onSubmit={handleCreate} className="p-6 space-y-4">
                                     <div>
@@ -496,6 +510,7 @@ export default function Webhooks() {
                                                 setNewUrl('');
                                                 setNewEvents(WEBHOOK_EVENTS.map(e => e.value));
                                                 setNewSecret('');
+                                                setModalError("");
                                             }}
                                             className="px-4 py-2 border border-slate-300 text-slate-700 font-medium rounded-md hover:bg-slate-50 transition-colors dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
                                         >
