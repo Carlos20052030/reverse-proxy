@@ -5,6 +5,7 @@ import api, { safeJson } from '../lib/api';
 interface UsageData {
     plan: 'free' | 'pro';
     subscription_ends_at: string | null;
+    cancel_at_period_end: boolean;
     requests: { used: number; limit: number };
     webhooks: { used: number; limit: number };
 }
@@ -238,6 +239,11 @@ export default function Billing() {
                                     }`}>
                                         {usage.plan === 'pro' ? 'Pro' : 'Free'}
                                     </span>
+                                    {usage.plan === 'pro' && usage.cancel_at_period_end && (
+                                        <span className="bg-red-100 text-red-800 text-xs font-medium rounded px-2 py-0.5 ms-2 dark:bg-red-900/30 dark:text-red-300">
+                                            Cancelamento agendado
+                                        </span>
+                                    )}
                                 </div>
                                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                     <span>Fim do período:</span>
