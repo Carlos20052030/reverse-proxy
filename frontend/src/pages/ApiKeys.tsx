@@ -26,6 +26,7 @@ export default function ApiKeys() {
     const [keyIdToRevoke, setKeyIdToRevoke] = useState<string | null>(null);
     const [revoking, setRevoking] = useState(false);
     const [showRevoked, setShowRevoked] = useState(false);
+    const [newKeyCopied, setNewKeyCopied] = useState(false);
 
     // Set navigate for global 401 redirect
     api.setNavigate(navigate);
@@ -112,6 +113,17 @@ export default function ApiKeys() {
         setKeyIdToRevoke(null);
     };
 
+    const handleCopyKey = async () => {
+        if (!newRawKey) return;
+        try {
+            await navigator.clipboard.writeText(newRawKey);
+            setNewKeyCopied(true);
+            setTimeout(() => setNewKeyCopied(false), 2000);
+        } catch (err) {
+            setToast({ message: 'Erro ao copiar chave', type: 'error' });
+        }
+    };
+
     // Render toast if present
     const toastElement = toast ? (
         <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`} role="alert">
@@ -157,9 +169,21 @@ export default function ApiKeys() {
                     <h3 className="text-sm font-medium text-green-800 dark:text-green-300">API Key criada com sucesso!</h3>
                     <div className="mt-2 text-sm text-green-700 dark:text-green-300">
                         <p>Copie esta chave agora. Ela não será mostrada novamente.</p>
-                        <code className="block mt-2 p-2 bg-green-100 rounded text-slate-800 font-mono break-all dark:bg-green-900/30 dark:text-green-100">
-                            {newRawKey}
-                        </code>
+                        <div className="flex items-center gap-2">
+                            <code
+                                className="block flex-1 mt-2 p-2 bg-green-100 rounded text-slate-800 font-mono break-all dark:bg-green-900/30 dark:text-green-100"
+                                onClick={handleCopyKey}
+                            >
+                                {newRawKey}
+                            </code>
+                            <button
+                                onClick={handleCopyKey}
+                                className="px-2 py-1 text-xs font-medium rounded bg-green-200 text-green-800 hover:bg-green-300 transition-colors disabled:opacity-50"
+                                title="Copiar chave"
+                            >
+                                {newKeyCopied ? 'Copiado!' : 'Copiar'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -189,7 +213,7 @@ export default function ApiKeys() {
 
     // Render table row for a key
     const renderKeyRow = (k: APIKey) => {
-        const isRevoked = k.revoked_at !== null;
+        const isRevoked = k.revoked_at !== null && k.revoked_at !== '';
         const statusLabel = isRevoked ? 'Revogada' : 'Ativa';
         const statusBg = isRevoked ? 'bg-slate-100' : 'bg-green-50';
         const statusText = isRevoked ? 'text-slate-600' : 'text-green-600';
@@ -268,7 +292,7 @@ export default function ApiKeys() {
                         onClick={() => setShowRevoked(!showRevoked)}
                         className="px-2 py-0.5 text-slate-500 dark:text-slate-400 text-xs font-medium rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                     >
-                        {showRevoked ? 'Ocultar revogadas' : 'Mostrar revogadas (N)'}
+                        {showRevoked ? 'Ocultar revogadas' : `Mostrar revogadas (${keys.filter(k => k.revoked_at !== null && k.revoked_at !== '').length})`}
                     </button>
                 </div>
             </div>
