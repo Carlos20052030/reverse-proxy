@@ -1,13 +1,16 @@
-import { Outlet, Link, useNavigate } from 'react-router-dom';
+import { Outlet, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 
 export function Layout() {
     const navigate = useNavigate();
+    const location = useLocation();
 
     const handleLogout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('refresh_token');
         navigate('/login');
     };
+
+    const isActive = (path: string) => location.pathname === path;
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
@@ -17,32 +20,57 @@ export function Layout() {
                         <div className="flex items-center gap-4">
                             <Link
                                 to="/dashboard"
-                                className="text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                                className={[
+                                    'text-sm font-medium',
+                                    isActive('/dashboard') ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400',
+                                    'hover:text-slate-900 dark:hover:text-slate-100',
+                                    'transition-colors',
+                                    isActive('/dashboard') ? '' : 'border-b-2 border-transparent',
+                                    isActive('/dashboard') ? 'border-b-2 border-indigo-600' : 'border-b-2 border-transparent',
+                                ].join(' ')}
                             >
                                 Dashboard
                             </Link>
                             <span className="text-slate-300 dark:text-slate-600">/</span>
                             <Link
                                 to="/api-keys"
-                                className="text-sm font-medium text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-3 py-1 rounded-md transition-colors dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50"
+                                className={[
+                                    'text-sm font-medium',
+                                    isActive('/api-keys') ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400',
+                                    'hover:text-slate-900 dark:hover:text-slate-100',
+                                    'transition-colors',
+                                    isActive('/api-keys') ? 'border-b-2 border-indigo-600' : 'border-b-2 border-transparent',
+                                ].join(' ')}
                             >
                                 Gerenciar API Keys
                             </Link>
                             <Link
                                 to="/webhooks"
-                                className="text-sm font-medium text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-3 py-1 rounded-md transition-colors dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50"
+                                className={[
+                                    'text-sm font-medium',
+                                    isActive('/webhooks') ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400',
+                                    'hover:text-slate-900 dark:hover:text-slate-100',
+                                    'transition-colors',
+                                    isActive('/webhooks') ? 'border-b-2 border-indigo-600' : 'border-b-2 border-transparent',
+                                ].join(' ')}
                             >
                                 Gerenciar Webhooks
                             </Link>
                             <Link
                                 to="/billing"
-                                className="text-sm font-medium text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-3 py-1 rounded-md transition-colors dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50"
+                                className={[
+                                    'text-sm font-medium',
+                                    isActive('/billing') ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400',
+                                    'hover:text-slate-900 dark:hover:text-slate-100',
+                                    'transition-colors',
+                                    isActive('/billing') ? 'border-b-2 border-indigo-600' : 'border-b-2 border-transparent',
+                                ].join(' ')}
                             >
                                 Faturamento
                             </Link>
                             <Link
                                 to="/docs"
-                                className="text-sm font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                                className="text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-slate-400 dark:hover:text-slate-100 transition-colors"
                             >
                                 Documentação
                             </Link>
@@ -72,4 +100,16 @@ export function AuthLayout() {
     }
 
     return <Layout />;
+}
+
+export function ProtectedRoute() {
+  const token = localStorage.getItem('token');
+
+  if (!token) {
+    // Redirect to login before rendering anything
+    return <Navigate to="/login" replace />;
+  }
+
+  // Token exists - render Layout (which has its own Outlet for child routes)
+  return <Layout />;
 }

@@ -25,6 +25,7 @@ export default function ApiKeys() {
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [keyIdToRevoke, setKeyIdToRevoke] = useState<string | null>(null);
     const [revoking, setRevoking] = useState(false);
+    const [showRevoked, setShowRevoked] = useState(false);
 
     // Set navigate for global 401 redirect
     api.setNavigate(navigate);
@@ -181,34 +182,76 @@ export default function ApiKeys() {
         </div>
     );
 
-    // Render keys list
-    const keysList = loading ? (
-        <p className="text-slate-500 dark:text-slate-400">Carregando...</p>
-    ) : (
-        <div className="grid gap-4">
-            {keys.map((k) => (
-                <div key={k.id} className={`bg-white dark:bg-slate-800 p-5 rounded-lg shadow-sm border ${k.revoked_at ? 'border-slate-300 opacity-60 dark:border-slate-600' : 'border-slate-200 dark:border-slate-700'} flex justify-between items-center`}>
-                    <div>
-                        <h3 className="font-semibold text-slate-900 dark:text-white">{k.name}</h3>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                            Prefixo: <code className="bg-slate-100 px-1 rounded dark:bg-slate-700 dark:text-slate-200">{k.key_prefix}...</code>
-                        </p>
-                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
-                            Criada em: {new Date(k.created_at).toLocaleString()}
-                        </p>
-                        {k.revoked_at && <p className="text-xs text-red-500 dark:text-red-400 mt-1 font-semibold">Revogada em: {new Date(k.revoked_at).toLocaleString()}</p>}
-                    </div>
-                    {!k.revoked_at && (
-                        <button onClick={() => handleRevoke(k.id)} className="px-4 py-2 bg-red-50 text-red-600 font-medium rounded-md hover:bg-red-100 transition-colors dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30">
+    // Filter keys based on showRevoked flag
+    const displayedKeys = showRevoked
+        ? keys
+        : keys.filter(k => !k.revoked_at);
+
+    // Render table row for a key
+    const renderKeyRow = (k: APIKey) => {
+        const isRevoked = k.revoked_at !== null;
+        const statusLabel = isRevoked ? 'Revogada' : 'Ativa';
+        const statusBg = isRevoked ? 'bg-slate-100' : 'bg-green-50';
+        const statusText = isRevoked ? 'text-slate-600' : 'text-green-600';
+        const statusBorder = isRevoked ? 'border-slate-300' : 'border-green-200';
+
+        return (
+            <tr
+                key={k.id}
+                className={`transition-colors ${isRevoked ? 'opacity-60' : ''} ${isRevoked ? 'dark:bg-slate-800/50' : 'bg-white'} ${!isRevoked ? 'dark:bg-slate-700/50' : ''}`}
+            >
+                <td className="font-medium text-slate-900 dark:text-white">
+                    {k.name}
+                </td>
+                <td>
+                    <code className="bg-slate-100 px-1 rounded dark:bg-slate-700 dark:text-slate-200">
+                        {k.key_prefix}
+                    </code>
+                </td>
+                <td className="text-sm text-slate-500 dark:text-slate-400">
+                    {new Date(k.created_at).toLocaleString()}
+                </td>
+                <td className={`text-sm align-middle ${statusBorder} px-2 py-1 rounded}`}>
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusBg} ${statusText}`}>`{statusLabel}</span>
+                </td>
+                <td className="align-middle space-x-1">
+                    {!isRevoked && (
+                        <button
+                            onClick={() => handleRevoke(k.id)}
+                            className="px-2 py-0.5 text-slate-400 dark:text-slate-500 text-xs font-medium rounded hover:text-slate-600 dark:hover:text-slate-400 transition-colors"
+                            title="Revogar chave"
+                        >
                             Revogar
                         </button>
                     )}
-                </div>
-            ))}
-            {keys.length === 0 && (
-                <p className="text-slate-500 dark:text-slate-400 text-center py-8">Nenhuma API Key encontrada.</p>
-            )}
-        </div>
+                </td>
+            </tr>
+        );
+    };
+
+    // Render keys table
+    const keysTable = loading ? (
+        <p className="text-slate-500 dark:text-slate-400">Carregando...</p>
+    ) : (
+        <table className="w-full text-sm text-slate-500 dark:text-slate-400">
+            <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-700">
+                    <th className="text-left py-2 font-medium text-slate-900 dark:text-white w-24">Nome</th>
+                    <th className="text-left py-2 font-medium text-slate-900 dark:text-white w-32">Prefixo</th>
+                    <th className="text-left py-2 font-medium text-slate-900 dark:text-white">Criada em</th>
+                    <th className="text-left py-2 font-medium text-slate-900 dark:text-white w-40">Status</th>
+                    <th className="text-left py-2 font-medium text-slate-900 dark:text-wide w-24">Ação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {displayedKeys.map((k) => renderKeyRow(k))}
+                {displayedKeys.length === 0 && !loading && (
+                    <tr>
+                        <td colSpan={5} className="text-center py-8 text-slate-500 dark:text-slate-400">Nenhuma API Key encontrada.</td>
+                    </tr>
+                )}
+            </tbody>
+        </table>
     );
 
     return (
@@ -217,8 +260,20 @@ export default function ApiKeys() {
             {modalElement}
             {newKeyElement}
             {createKeyForm}
-            <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Suas Chaves</h2>
-            {keysList}
+
+            <div className="flex items-center justify-between mb-4">
+                <h2 className="text-xl font-semibold text-slate-900 dark:text-white">Suas Chaves</h2>
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={() => setShowRevoked(!showRevoked)}
+                        className="px-2 py-0.5 text-slate-500 dark:text-slate-400 text-xs font-medium rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                    >
+                        {showRevoked ? 'Ocultar revogadas' : 'Mostrar revogadas (N)'}
+                    </button>
+                </div>
+            </div>
+
+            {keysTable}
         </div>
     );
 }
