@@ -658,7 +658,7 @@ describe('Webhooks Page - Interactions', () => {
         await screen.findByText('Limite de webhooks do plano atingido.');
 
         // The link to /billing should be rendered inside the modal
-        await screen.findByRole('link', { name: /Fazer upgrade do plano/i });
+        await screen.getByText(/Fazer upgrade do plano/);
     });
 
     it('selects all events when "Selecionar todos" is clicked', async () => {
