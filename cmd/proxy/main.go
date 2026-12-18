@@ -123,6 +123,10 @@ func main() {
 			} else if strings.HasPrefix(path, "/api/") {
 				// /api/* → bookmarks-api
 				r.Host = "api.nuntix.com.br"
+			} else if strings.HasPrefix(path, "/in/") {
+				// /in/* → bookmarks-api, preserving full path (no strip)
+				// Frontend calls /in/{source_id}, backend expects /in/{source_id}
+				r.Host = "api.nuntix.com.br"
 			} else {
 				// ALL other paths → React SPA
 				serveReactApp(w, r, staticDir, fs)

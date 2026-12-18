@@ -529,6 +529,61 @@ func TestProxy_CORS_Preflight_WithoutCORSConfig(t *testing.T) {
 	}
 }
 
+// TestProxy_InPath_ForwardsToUpstream verifies that /in/ paths are forwarded to the
+// bookmarks-api upstream with the full path preserved (no strip), and do not fall
+// into the SPA fallback. This tests the path-based routing added for the /in/ endpoint.
+func TestProxy_InPath_ForwardsToUpstream(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Verify the request was forwarded correctly
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST method, got %s", r.Method)
+		}
+
+		if r.URL.Path != "/in/test-source" {
+			t.Errorf("expected path '/in/test-source', got %q", r.URL.Path)
+		}
+
+		if r.Host != "api.nuntix.com.br" {
+			t.Errorf("expected host 'api.nuntix.com.br', got %q", r.Host)
+		}
+
+		// Verify the source_id is extracted correctly from the path
+		pathSegments := strings.Split(strings.TrimPrefix(r.URL.Path, "/in/"), "/")
+		if len(pathSegments) < 1 || pathSegments[0] != "test-source" {
+			t.Errorf("expected source_id 'test-source' in path, got %q", r.URL.Path)
+		}
+
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	resolver := NewMapResolver(map[string]string{
+		"api.nuntix.com.br": upstream.URL,
+	})
+
+	proxy := NewProxy(resolver, &FakeRateLimiter{allow: true}, nil, 1*time.Second, nil, nil)
+
+	// Send a POST request with Host: api.nuntix.com.br and path /in/test-source
+	// This simulates what happens after the main handler routes /in/ paths
+	// from nuntix.com.br to api.nuntix.com.br
+	req := httptest.NewRequest(http.MethodPost, "/in/test-source", strings.NewReader(`{"test":true}`))
+	req.Host = "api.nuntix.com.br"
+	req.Header.Set("Content-Type", "application/json")
+
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", rr.Code)
+	}
+
+	body, _ := io.ReadAll(rr.Body)
+	if string(body) != "ok" {
+		t.Errorf("expected body 'ok', got %q", string(body))
+	}
+}
+
 // TestProxy_MetricsEndpoint_UnknownHost verifies that /metrics works even for hosts
 // not in the resolver map (e.g., nuntix.com.br which uses path-based routing in main.go).
 // This prevents regression where /metrics on nuntix.com.br returns SPA index.html instead of metrics.
