@@ -9,7 +9,7 @@ const WEBHOOK_EVENTS = [
 
 type WebhookEventValue = typeof WEBHOOK_EVENTS[number]['value'];
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import webhooksApi, {
     safeJson,
@@ -62,6 +62,9 @@ export default function Webhooks() {
     const [resendFeedback, setResendFeedback] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
     const activeWebhookIdRef = useRef<string | null>(null);
     const pollAttemptsRef = useRef(0);
+    const mountedRef = useRef(true);
+    const testPollTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+    const testPollAttemptsRef = useRef<Record<string, number>>({});
 
     // Test event state
     const [testLoading, setTestLoading] = useState<Record<string, boolean>>({});
@@ -97,6 +100,80 @@ export default function Webhooks() {
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(() => { fetchWebhooks(); }, []);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        const timers = testPollTimersRef.current;
+        return () => {
+            mountedRef.current = false;
+            Object.values(timers).forEach(clearTimeout);
+            Object.keys(timers).forEach(key => delete timers[key]);
+        };
+    }, []);
+
+    const syncLastDeliveryStatus = useCallback((endpointId: string, list: Delivery[]) => {
+        if (list.length === 0) return;
+        let latest = list[0];
+        let latestTime = Date.parse(latest.created_at) || 0;
+        for (let i = 1; i < list.length; i += 1) {
+            const candidateTime = Date.parse(list[i].created_at) || 0;
+            if (candidateTime > latestTime) {
+                latest = list[i];
+                latestTime = candidateTime;
+            }
+        }
+        const latestStatus = latest.status;
+        setWebhooks(prev => {
+            const index = prev.findIndex(w => w.id === endpointId);
+            if (index === -1 || prev[index].last_delivery_status === latestStatus) {
+                return prev;
+            }
+            const next = [...prev];
+            next[index] = { ...next[index], last_delivery_status: latestStatus };
+            return next;
+        });
+    }, []);
+
+    const scheduleWebhookRefresh = (webhookId: string, resetAttempts = true) => {
+        if (resetAttempts) {
+            testPollAttemptsRef.current[webhookId] = 0;
+        }
+        const existingTimer = testPollTimersRef.current[webhookId];
+        if (existingTimer) {
+            clearTimeout(existingTimer);
+        }
+        if ((testPollAttemptsRef.current[webhookId] ?? 0) >= MAX_DELIVERY_POLL_ATTEMPTS) {
+            delete testPollTimersRef.current[webhookId];
+            delete testPollAttemptsRef.current[webhookId];
+            return;
+        }
+        testPollTimersRef.current[webhookId] = setTimeout(async () => {
+            delete testPollTimersRef.current[webhookId];
+            if (!mountedRef.current) return;
+            testPollAttemptsRef.current[webhookId] = (testPollAttemptsRef.current[webhookId] ?? 0) + 1;
+            try {
+                const res = await webhooksApi.get('/webhooks');
+                if (!res.ok) return;
+                const data = await safeJson<Webhook[]>(res);
+                if (!mountedRef.current || !Array.isArray(data)) return;
+                setWebhooks(data);
+                const target = data.find(w => w.id === webhookId);
+                const isFinal =
+                    target?.last_delivery_status === 'succeeded' ||
+                    target?.last_delivery_status === 'dead';
+                if (target && !isFinal) {
+                    scheduleWebhookRefresh(webhookId, false);
+                } else {
+                    delete testPollAttemptsRef.current[webhookId];
+                }
+            } catch {
+                // Atualização silenciosa em background; 401 segue no interceptor global
+                if (mountedRef.current) {
+                    delete testPollAttemptsRef.current[webhookId];
+                }
+            }
+        }, DELIVERY_POLL_INTERVAL_MS);
+    };
 
     // Auto-dismiss toast after 5 seconds
     useEffect(() => {
@@ -134,6 +211,7 @@ export default function Webhooks() {
                     }
                     setToast({ message: 'Evento de teste enviado com sucesso. Verifique o histórico de entregas ou o seu endpoint.', type: 'success' });
                     fetchWebhooks();
+                    scheduleWebhookRefresh(webhookId);
                     return;
                 }
                 const errorData = await safeJson(res);
@@ -143,6 +221,7 @@ export default function Webhooks() {
 
             setToast({ message: 'Evento de teste enviado com sucesso. Verifique o histórico de entregas ou o seu endpoint.', type: 'success' });
             fetchWebhooks();
+            scheduleWebhookRefresh(webhookId);
         } catch (err) {
             if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
                 const errorMessage = err.message;
@@ -269,6 +348,7 @@ export default function Webhooks() {
             const data = await fetchDeliveries(webhook.id);
             if (activeWebhookIdRef.current === webhook.id) {
                 setDeliveries(data.deliveries);
+                syncLastDeliveryStatus(webhook.id, data.deliveries);
             }
         } catch (err) {
             if (
@@ -299,6 +379,11 @@ export default function Webhooks() {
             if (activeWebhookIdRef.current !== endpointId) return;
 
             pollAttemptsRef.current = 0;
+            const nextDeliveries = deliveries.map(d =>
+                d.id === updated.id
+                    ? { ...d, status: updated.status, attempts: updated.attempts }
+                    : d
+            );
             setDeliveries(prev =>
                 prev.map(d =>
                     d.id === updated.id
@@ -306,6 +391,9 @@ export default function Webhooks() {
                         : d
                 )
             );
+            if (endpointId) {
+                syncLastDeliveryStatus(endpointId, nextDeliveries);
+            }
             setResendFeedback({ message: 'Reenvio agendado com sucesso.', type: 'success' });
         } catch (err) {
             if (activeWebhookIdRef.current !== endpointId) return;
@@ -324,6 +412,7 @@ export default function Webhooks() {
                         const data = await fetchDeliveries(endpointId);
                         if (activeWebhookIdRef.current === endpointId) {
                             setDeliveries(data.deliveries);
+                            syncLastDeliveryStatus(endpointId, data.deliveries);
                         }
                     } catch {
                         // Atualização silenciosa; o alerta de 409 já foi exibido
@@ -363,6 +452,7 @@ export default function Webhooks() {
                 const data = await fetchDeliveries(endpointId);
                 if (!cancelled && activeWebhookIdRef.current === endpointId) {
                     setDeliveries(data.deliveries);
+                    syncLastDeliveryStatus(endpointId, data.deliveries);
                 }
             } catch {
                 // Falha silenciosa em background; 401 segue no interceptor global
@@ -373,7 +463,7 @@ export default function Webhooks() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [showDeliveriesModal, selectedWebhook, deliveries]);
+    }, [showDeliveriesModal, selectedWebhook, deliveries, syncLastDeliveryStatus]);
 
     const getDeliveryStatusBadge = (status: Delivery['status']) => {
         const colors: Record<Delivery['status'], string> = {
@@ -674,7 +764,7 @@ export default function Webhooks() {
                     <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="deliveries-modal-title">
                         <div className="flex min-h-full items-center justify-center p-4">
                             <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={closeDeliveriesModal} />
-                            <div className="relative w-full max-w-4xl bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700">
+                            <div className="relative w-full max-w-5xl bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700">
                                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
                                     <h2 id="deliveries-modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">
                                         Histórico de Entregas - {selectedWebhook.url}
@@ -719,28 +809,28 @@ export default function Webhooks() {
                                             <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700" role="table">
                                                 <thead className="bg-slate-50 dark:bg-slate-900/50 sticky top-0">
                                                     <tr>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Evento</th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Tentativas</th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Data/Hora</th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Próxima Tentativa</th>
-                                                        <th className="px-6 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ações</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Evento</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Tentativas</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Data/Hora</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Próxima Tentativa</th>
+                                                        <th className="px-4 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ações</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-700">
                                                     {deliveries.map((delivery) => (
                                                         <tr key={delivery.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                            <td className="px-4 py-4 whitespace-nowrap">
                                                                 {getDeliveryStatusBadge(delivery.status)}
                                                             </td>
-                                                            <td className="px-6 py-4">
+                                                            <td className="px-4 py-4">
                                                                 <div className="text-sm text-slate-900 dark:text-white font-mono">{delivery.event_type}</div>
-                                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-md mt-1">{delivery.event_id}</div>
+                                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-xs mt-1">{delivery.event_id}</div>
                                                             </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
+                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
                                                                 {delivery.attempts}
                                                             </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                                                                 {new Date(delivery.created_at).toLocaleDateString('pt-BR', {
                                                                     day: '2-digit',
                                                                     month: '2-digit',
@@ -750,7 +840,7 @@ export default function Webhooks() {
                                                                     second: '2-digit'
                                                                 })}
                                                             </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                                                                 {delivery.next_attempt_at ? (
                                                                     new Date(delivery.next_attempt_at).toLocaleDateString('pt-BR', {
                                                                         day: '2-digit',
@@ -764,7 +854,7 @@ export default function Webhooks() {
                                                                     <span className="text-slate-400 dark:text-slate-500">—</span>
                                                                 )}
                                                             </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                                            <td className="px-4 py-4 whitespace-nowrap text-right text-sm font-medium">
                                                                 {(() => {
                                                                     const isResending = Boolean(resendingIds[delivery.id]);
                                                                     const canResend = RESENDABLE_STATUSES.has(delivery.status);

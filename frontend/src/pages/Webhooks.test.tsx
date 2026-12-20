@@ -1432,3 +1432,152 @@ describe('Webhooks Page - Delivery Resend', () => {
         expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(4);
     });
 });
+
+describe('Webhooks Page - Status Sync', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockLocalStorage.getItem.mockReturnValue('mock-token');
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const createMockResponse = (
+        status: number,
+        body: unknown,
+        contentType = 'application/json',
+        statusText = 'OK'
+    ): Response => {
+        const textBody = typeof body === 'string' ? body : JSON.stringify(body);
+        return {
+            ok: status >= 200 && status < 300,
+            status,
+            statusText,
+            headers: new Headers({ 'content-type': contentType }),
+            json: () => Promise.resolve(body),
+            text: () => Promise.resolve(textBody),
+        } as Response;
+    };
+
+    const webhookWithoutDelivery = {
+        ...mockWebhooks[2],
+        id: 'wh_sync_1',
+        status: 'active',
+        last_delivery_status: null,
+    };
+
+    const makeDelivery = (overrides: Partial<Delivery> = {}): Delivery => ({
+        id: 'dlv_sync_1',
+        event_id: 'evt_sync_1',
+        endpoint_id: 'wh_sync_1',
+        event_type: 'webhook.test',
+        status: 'succeeded',
+        attempts: 1,
+        next_attempt_at: null,
+        created_at: '2026-12-20T14:38:00Z',
+        updated_at: '2026-12-20T14:38:02Z',
+        ...overrides,
+    });
+
+    it('updates Nenhuma entrega badge to pending and succeeded after test event without reload', async () => {
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, [webhookWithoutDelivery]))
+            .mockResolvedValueOnce(createMockResponse(202, { ok: true }, 'application/json', 'Accepted'))
+            .mockResolvedValueOnce(createMockResponse(200, [webhookWithoutDelivery]))
+            .mockResolvedValueOnce(createMockResponse(200, [{ ...webhookWithoutDelivery, last_delivery_status: 'pending' }]))
+            .mockResolvedValueOnce(createMockResponse(200, [{ ...webhookWithoutDelivery, last_delivery_status: 'succeeded' }]));
+
+        renderWithRouter();
+
+        await waitFor(() => {
+            expect(screen.getByText('Nenhuma entrega')).toBeInTheDocument();
+        });
+
+        vi.useFakeTimers();
+        const testButton = screen.getByRole('button', { name: 'Enviar Teste' });
+        await act(async () => {
+            fireEvent.click(testButton);
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(screen.getByText('Nenhuma entrega')).toBeInTheDocument();
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(3);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+        expect(screen.getByText('pending')).toBeInTheDocument();
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(4);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+        expect(screen.getByText('succeeded')).toBeInTheDocument();
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(5);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(10000);
+        });
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(5);
+    });
+
+    it('syncs main table status badge when opening delivery history modal', async () => {
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, [webhookWithoutDelivery]))
+            .mockResolvedValueOnce(createMockResponse(200, { deliveries: [makeDelivery({ status: 'succeeded' })] }));
+
+        renderWithRouter();
+
+        await waitFor(() => {
+            expect(screen.getByText('Nenhuma entrega')).toBeInTheDocument();
+        });
+
+        const mainTable = screen.getByRole('table');
+        await userEvent.click(screen.getByRole('button', { name: 'Ver Histórico' }));
+
+        await waitFor(() => {
+            expect(within(mainTable).getByText('succeeded')).toBeInTheDocument();
+        });
+        expect(within(mainTable).queryByText('Nenhuma entrega')).not.toBeInTheDocument();
+    });
+
+    it('syncs main table status badge during resend and modal polling', async () => {
+        const deadWebhook = { ...webhookWithoutDelivery, last_delivery_status: 'dead' as const };
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, [deadWebhook]))
+            .mockResolvedValueOnce(createMockResponse(200, { deliveries: [makeDelivery({ status: 'dead', attempts: 5 })] }))
+            .mockResolvedValueOnce(createMockResponse(202, { id: 'dlv_sync_1', status: 'pending', attempts: 5 }, 'application/json', 'Accepted'))
+            .mockResolvedValueOnce(createMockResponse(200, { deliveries: [makeDelivery({ status: 'succeeded', attempts: 6 })] }));
+
+        renderWithRouter();
+
+        await waitFor(() => {
+            expect(screen.getByText('dead')).toBeInTheDocument();
+        });
+
+        const mainTable = screen.getByRole('table');
+        await userEvent.click(screen.getByRole('button', { name: 'Ver Histórico' }));
+
+        const dialog = await screen.findByRole('dialog');
+        await waitFor(() => {
+            expect(within(dialog).getByRole('button', { name: 'Reenviar' })).toBeEnabled();
+        });
+
+        vi.useFakeTimers();
+        await act(async () => {
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Reenviar' }));
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(within(mainTable).getByText('pending')).toBeInTheDocument();
+        expect(within(dialog).getByText('pending')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+
+        expect(within(mainTable).getByText('succeeded')).toBeInTheDocument();
+        expect(within(dialog).getByText('succeeded')).toBeInTheDocument();
+    });
+});
