@@ -33,7 +33,7 @@ interface Webhook {
     status: 'active' | 'inactive';
     created_at: string;
     updated_at: string;
-    last_delivery_status?: 'succeeded' | 'failed' | 'pending' | 'queued' | 'in_flight' | 'dead' | null;
+    last_delivery_status?: 'succeeded' | 'pending' | 'queued' | 'in_flight' | 'dead' | null;
 }
 
 export default function Webhooks() {
@@ -490,7 +490,6 @@ export default function Webhooks() {
         }
         const colors: Record<NonNullable<Webhook['last_delivery_status']>, string> = {
             succeeded: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
-            failed: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300',
             pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
             queued: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
             in_flight: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300',
