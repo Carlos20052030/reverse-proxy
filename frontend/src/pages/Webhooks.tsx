@@ -9,9 +9,20 @@ const WEBHOOK_EVENTS = [
 
 type WebhookEventValue = typeof WEBHOOK_EVENTS[number]['value'];
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import webhooksApi, { safeJson, fetchDeliveries, type Delivery } from '../lib/webhooksApi';
+import webhooksApi, {
+    safeJson,
+    fetchDeliveries,
+    resendDelivery,
+    WebhooksApiError,
+    type Delivery,
+} from '../lib/webhooksApi';
+
+const RESENDABLE_STATUSES: ReadonlySet<Delivery['status']> = new Set(['dead', 'succeeded']);
+const ACTIVE_DELIVERY_STATUSES: ReadonlySet<Delivery['status']> = new Set(['pending', 'queued', 'in_flight']);
+const DELIVERY_POLL_INTERVAL_MS = 1500;
+const MAX_DELIVERY_POLL_ATTEMPTS = 10;
 import ConfirmModal from '../components/ConfirmModal';
 
 interface Webhook {
@@ -47,6 +58,10 @@ export default function Webhooks() {
     const [deliveries, setDeliveries] = useState<Delivery[]>([]);
     const [deliveriesLoading, setDeliveriesLoading] = useState(false);
     const [deliveriesError, setDeliveriesError] = useState('');
+    const [resendingIds, setResendingIds] = useState<Record<string, boolean>>({});
+    const [resendFeedback, setResendFeedback] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+    const activeWebhookIdRef = useRef<string | null>(null);
+    const pollAttemptsRef = useRef(0);
 
     // Test event state
     const [testLoading, setTestLoading] = useState<Record<string, boolean>>({});
@@ -231,24 +246,134 @@ export default function Webhooks() {
         setWebhookIdToDelete(null);
     };
 
+    const closeDeliveriesModal = () => {
+        activeWebhookIdRef.current = null;
+        pollAttemptsRef.current = 0;
+        setShowDeliveriesModal(false);
+        setResendFeedback(null);
+        setResendingIds({});
+    };
+
     const handleViewHistory = async (webhook: Webhook) => {
+        activeWebhookIdRef.current = webhook.id;
+        pollAttemptsRef.current = 0;
         setSelectedWebhook(webhook);
         setDeliveries([]);
         setDeliveriesError('');
+        setResendFeedback(null);
+        setResendingIds({});
         setDeliveriesLoading(true);
         setShowDeliveriesModal(true);
 
         try {
             const data = await fetchDeliveries(webhook.id);
-            setDeliveries(data.deliveries);
+            if (activeWebhookIdRef.current === webhook.id) {
+                setDeliveries(data.deliveries);
+            }
         } catch (err) {
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+            if (
+                activeWebhookIdRef.current === webhook.id &&
+                err instanceof Error &&
+                err.message !== 'Unauthorized - redirected to login'
+            ) {
                 setDeliveriesError(err.message);
             }
         } finally {
-            setDeliveriesLoading(false);
+            if (activeWebhookIdRef.current === webhook.id) {
+                setDeliveriesLoading(false);
+            }
         }
     };
+
+    const handleResend = async (delivery: Delivery) => {
+        if (!RESENDABLE_STATUSES.has(delivery.status) || resendingIds[delivery.id]) {
+            return;
+        }
+
+        const endpointId = selectedWebhook?.id ?? null;
+        setResendFeedback(null);
+        setResendingIds(prev => ({ ...prev, [delivery.id]: true }));
+
+        try {
+            const updated = await resendDelivery(delivery.id);
+            if (activeWebhookIdRef.current !== endpointId) return;
+
+            pollAttemptsRef.current = 0;
+            setDeliveries(prev =>
+                prev.map(d =>
+                    d.id === updated.id
+                        ? { ...d, status: updated.status, attempts: updated.attempts }
+                        : d
+                )
+            );
+            setResendFeedback({ message: 'Reenvio agendado com sucesso.', type: 'success' });
+        } catch (err) {
+            if (activeWebhookIdRef.current !== endpointId) return;
+            if (err instanceof Error && err.message === 'Unauthorized - redirected to login') {
+                return;
+            }
+
+            if (err instanceof WebhooksApiError && err.status === 409) {
+                setResendFeedback({
+                    message: 'Entrega já está em processamento ou na fila.',
+                    type: 'info',
+                });
+                if (endpointId) {
+                    pollAttemptsRef.current = 0;
+                    try {
+                        const data = await fetchDeliveries(endpointId);
+                        if (activeWebhookIdRef.current === endpointId) {
+                            setDeliveries(data.deliveries);
+                        }
+                    } catch {
+                        // Atualização silenciosa; o alerta de 409 já foi exibido
+                    }
+                }
+                return;
+            }
+
+            const message = err instanceof Error ? err.message : 'Erro desconhecido';
+            setResendFeedback({ message: `Erro ao reenviar entrega: ${message}`, type: 'error' });
+        } finally {
+            if (activeWebhookIdRef.current === endpointId) {
+                setResendingIds(prev => {
+                    const next = { ...prev };
+                    delete next[delivery.id];
+                    return next;
+                });
+            }
+        }
+    };
+
+    // Polling curto enquanto o modal estiver aberto e houver entrega ativa (pending/queued/in_flight)
+    useEffect(() => {
+        if (!showDeliveriesModal || !selectedWebhook) return;
+        const hasActive = deliveries.some(d => ACTIVE_DELIVERY_STATUSES.has(d.status));
+        if (!hasActive) {
+            pollAttemptsRef.current = 0;
+            return;
+        }
+        if (pollAttemptsRef.current >= MAX_DELIVERY_POLL_ATTEMPTS) return;
+
+        let cancelled = false;
+        const endpointId = selectedWebhook.id;
+        const timer = setTimeout(async () => {
+            pollAttemptsRef.current += 1;
+            try {
+                const data = await fetchDeliveries(endpointId);
+                if (!cancelled && activeWebhookIdRef.current === endpointId) {
+                    setDeliveries(data.deliveries);
+                }
+            } catch {
+                // Falha silenciosa em background; 401 segue no interceptor global
+            }
+        }, DELIVERY_POLL_INTERVAL_MS);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [showDeliveriesModal, selectedWebhook, deliveries]);
 
     const getDeliveryStatusBadge = (status: Delivery['status']) => {
         const colors: Record<Delivery['status'], string> = {
@@ -548,14 +673,14 @@ export default function Webhooks() {
                 {showDeliveriesModal && selectedWebhook && (
                     <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="deliveries-modal-title">
                         <div className="flex min-h-full items-center justify-center p-4">
-                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={() => setShowDeliveriesModal(false)} />
+                            <div className="fixed inset-0 bg-slate-500 bg-opacity-75 transition-opacity" onClick={closeDeliveriesModal} />
                             <div className="relative w-full max-w-4xl bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700">
                                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
                                     <h2 id="deliveries-modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">
                                         Histórico de Entregas - {selectedWebhook.url}
                                     </h2>
                                     <button
-                                        onClick={() => setShowDeliveriesModal(false)}
+                                        onClick={closeDeliveriesModal}
                                         className="text-slate-400 hover:text-slate-500 dark:text-slate-500 dark:hover:text-slate-400 text-2xl leading-none p-1"
                                         aria-label="Fechar modal"
                                     >
@@ -563,6 +688,20 @@ export default function Webhooks() {
                                     </button>
                                 </div>
                                 <div className="p-6 overflow-y-auto flex-1">
+                                    {resendFeedback && (
+                                        <div
+                                            role={resendFeedback.type === 'error' ? 'alert' : 'status'}
+                                            className={`mb-4 p-3 rounded-md border text-sm ${
+                                                resendFeedback.type === 'success'
+                                                    ? 'bg-green-50 border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300'
+                                                    : resendFeedback.type === 'info'
+                                                        ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'
+                                                        : 'bg-red-50 border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'
+                                            }`}
+                                        >
+                                            {resendFeedback.message}
+                                        </div>
+                                    )}
                                     {deliveriesLoading ? (
                                         <div className="text-center py-12 text-slate-500 dark:text-slate-400">
                                             Carregando histórico de entregas...
@@ -585,6 +724,7 @@ export default function Webhooks() {
                                                         <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Tentativas</th>
                                                         <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Data/Hora</th>
                                                         <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Próxima Tentativa</th>
+                                                        <th className="px-6 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Ações</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-700">
@@ -624,6 +764,27 @@ export default function Webhooks() {
                                                                     <span className="text-slate-400 dark:text-slate-500">—</span>
                                                                 )}
                                                             </td>
+                                                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                                                {(() => {
+                                                                    const isResending = Boolean(resendingIds[delivery.id]);
+                                                                    const canResend = RESENDABLE_STATUSES.has(delivery.status);
+                                                                    return (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleResend(delivery)}
+                                                                            disabled={!canResend || isResending}
+                                                                            title={
+                                                                                canResend
+                                                                                    ? 'Reenviar esta entrega'
+                                                                                    : 'Entrega já está na fila ou em processamento'
+                                                                            }
+                                                                            className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                                        >
+                                                                            {isResending ? 'Reenviando...' : 'Reenviar'}
+                                                                        </button>
+                                                                    );
+                                                                })()}
+                                                            </td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -633,7 +794,7 @@ export default function Webhooks() {
                                 </div>
                                 <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 rounded-b-xl">
                                     <button
-                                        onClick={() => setShowDeliveriesModal(false)}
+                                        onClick={closeDeliveriesModal}
                                         className="px-4 py-2 border border-slate-300 text-slate-700 font-medium rounded-md hover:bg-slate-100 transition-colors dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
                                     >
                                         Fechar

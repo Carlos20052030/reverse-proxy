@@ -78,11 +78,11 @@ export const webhooksApi = {
   get: (endpoint: string, options?: RequestOptions) =>
     webhooksApiFetch(endpoint, { ...options, method: 'GET' }),
 
-  post: (endpoint: string, body: unknown, options?: RequestOptions) =>
+  post: (endpoint: string, body?: unknown, options?: RequestOptions) =>
     webhooksApiFetch(endpoint, {
       ...options,
       method: 'POST',
-      body: JSON.stringify(body),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }),
 
   put: (endpoint: string, body: unknown, options?: RequestOptions) =>
@@ -149,4 +149,64 @@ export async function safeJson<T>(response: Response): Promise<T> {
     throw new Error(`Expected JSON response but got ${contentType || 'unknown content type'}: ${text.slice(0, 200)}`);
   }
   return response.json() as Promise<T>;
+}
+
+export interface ResendDeliveryResponse {
+  id: string;
+  status: Delivery['status'];
+  attempts: number;
+}
+
+export class WebhooksApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'WebhooksApiError';
+    this.status = status;
+  }
+}
+
+/**
+ * Extract an actionable error message from JSON ({ error } / { message }) or plain text.
+ */
+async function readApiErrorMessage(response: Response): Promise<string> {
+  const fallback = `Error ${response.status}: ${response.statusText}`;
+  const contentType = response.headers.get('content-type') ?? '';
+
+  if (contentType.includes('application/json')) {
+    try {
+      const data: unknown = await response.json();
+      if (typeof data === 'object' && data !== null) {
+        if ('error' in data && typeof data.error === 'string' && data.error.trim()) {
+          return data.error;
+        }
+        if ('message' in data && typeof data.message === 'string' && data.message.trim()) {
+          return data.message;
+        }
+      }
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+
+  try {
+    const text = (await response.text()).trim();
+    return text ? text.slice(0, 200) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Trigger a manual resend for a dead or succeeded delivery.
+ * 401 is intercepted upstream by webhooksApiFetch before any JSON parsing.
+ */
+export async function resendDelivery(deliveryId: string): Promise<ResendDeliveryResponse> {
+  const res = await webhooksApi.post(`/deliveries/${encodeURIComponent(deliveryId)}/resend`);
+  if (!res.ok) {
+    throw new WebhooksApiError(res.status, await readApiErrorMessage(res));
+  }
+  return safeJson<ResendDeliveryResponse>(res);
 }
