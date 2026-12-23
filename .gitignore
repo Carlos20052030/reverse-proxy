@@ -4,3 +4,5 @@ billing.test
 retention
 .claude/settings.local.json
 .claude/
+
+node_modules/
