@@ -157,6 +157,21 @@ export interface ResendDeliveryResponse {
   attempts: number;
 }
 
+export interface DeliveryAttempt {
+  id: number;
+  delivery_id: string;
+  attempt_number: number;
+  started_at: string;
+  finished_at: string;
+  status_code?: number;
+  error?: string;
+  duration_ms: number;
+}
+
+export interface DeliveryAttemptsResponse {
+  attempts: DeliveryAttempt[];
+}
+
 export class WebhooksApiError extends Error {
   status: number;
 
@@ -209,4 +224,16 @@ export async function resendDelivery(deliveryId: string): Promise<ResendDelivery
     throw new WebhooksApiError(res.status, await readApiErrorMessage(res));
   }
   return safeJson<ResendDeliveryResponse>(res);
+}
+
+/**
+ * Fetch delivery attempts for a specific delivery.
+ * 401 is intercepted upstream by webhooksApiFetch before any JSON parsing.
+ */
+export async function fetchDeliveryAttempts(deliveryId: string): Promise<DeliveryAttemptsResponse> {
+  const res = await webhooksApi.get(`/deliveries/${encodeURIComponent(deliveryId)}/attempts`);
+  if (!res.ok) {
+    throw new WebhooksApiError(res.status, await readApiErrorMessage(res));
+  }
+  return safeJson<DeliveryAttemptsResponse>(res);
 }
