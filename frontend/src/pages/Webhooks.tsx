@@ -14,15 +14,32 @@ import { Link, useNavigate } from 'react-router-dom';
 import webhooksApi, {
     safeJson,
     fetchDeliveries,
+    fetchDeliveryAttempts,
     resendDelivery,
     WebhooksApiError,
     type Delivery,
+    type DeliveryAttempt,
 } from '../lib/webhooksApi';
 
 const RESENDABLE_STATUSES: ReadonlySet<Delivery['status']> = new Set(['dead', 'succeeded']);
 const ACTIVE_DELIVERY_STATUSES: ReadonlySet<Delivery['status']> = new Set(['pending', 'queued', 'in_flight']);
 const DELIVERY_POLL_INTERVAL_MS = 1500;
 const MAX_DELIVERY_POLL_ATTEMPTS = 10;
+
+function formatDateTimeWithSeconds(value: string): string {
+    return new Date(value).toLocaleDateString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+    });
+}
+
+function formatDurationMs(durationMs: number): string {
+    return `${durationMs} ms`;
+}
 import ConfirmModal from '../components/ConfirmModal';
 
 interface Webhook {
@@ -60,7 +77,13 @@ export default function Webhooks() {
     const [deliveriesError, setDeliveriesError] = useState('');
     const [resendingIds, setResendingIds] = useState<Record<string, boolean>>({});
     const [resendFeedback, setResendFeedback] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+    const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
+    const [deliveryAttempts, setDeliveryAttempts] = useState<DeliveryAttempt[]>([]);
+    const [attemptsLoading, setAttemptsLoading] = useState(false);
+    const [attemptsError, setAttemptsError] = useState('');
     const activeWebhookIdRef = useRef<string | null>(null);
+    const selectedDeliveryIdRef = useRef<string | null>(null);
+    const attemptsRequestIdRef = useRef(0);
     const pollAttemptsRef = useRef(0);
     const mountedRef = useRef(true);
     const testPollTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -325,9 +348,77 @@ export default function Webhooks() {
         setWebhookIdToDelete(null);
     };
 
+    const resetDeliveryDetails = useCallback(() => {
+        selectedDeliveryIdRef.current = null;
+        attemptsRequestIdRef.current += 1;
+        setSelectedDeliveryId(null);
+        setDeliveryAttempts([]);
+        setAttemptsError('');
+        setAttemptsLoading(false);
+    }, []);
+
+    const loadDeliveryAttempts = useCallback(async (deliveryId: string) => {
+        const requestId = ++attemptsRequestIdRef.current;
+        selectedDeliveryIdRef.current = deliveryId;
+        setSelectedDeliveryId(deliveryId);
+        setDeliveryAttempts([]);
+        setAttemptsError('');
+        setAttemptsLoading(true);
+
+        try {
+            const data = await fetchDeliveryAttempts(deliveryId);
+            if (
+                !mountedRef.current ||
+                attemptsRequestIdRef.current !== requestId ||
+                selectedDeliveryIdRef.current !== deliveryId ||
+                activeWebhookIdRef.current === null
+            ) {
+                return;
+            }
+            setDeliveryAttempts(Array.isArray(data.attempts) ? data.attempts : []);
+        } catch (err) {
+            if (
+                !mountedRef.current ||
+                attemptsRequestIdRef.current !== requestId ||
+                selectedDeliveryIdRef.current !== deliveryId ||
+                activeWebhookIdRef.current === null
+            ) {
+                return;
+            }
+            if (err instanceof Error && err.message === 'Unauthorized - redirected to login') {
+                return;
+            }
+            const message =
+                err instanceof WebhooksApiError
+                    ? err.message
+                    : err instanceof Error && err.message
+                        ? err.message
+                        : 'Não foi possível carregar o histórico de tentativas.';
+            setAttemptsError(message);
+        } finally {
+            if (
+                mountedRef.current &&
+                attemptsRequestIdRef.current === requestId &&
+                selectedDeliveryIdRef.current === deliveryId &&
+                activeWebhookIdRef.current !== null
+            ) {
+                setAttemptsLoading(false);
+            }
+        }
+    }, []);
+
+    const handleToggleDeliveryDetails = (deliveryId: string) => {
+        if (selectedDeliveryIdRef.current === deliveryId) {
+            resetDeliveryDetails();
+            return;
+        }
+        void loadDeliveryAttempts(deliveryId);
+    };
+
     const closeDeliveriesModal = () => {
         activeWebhookIdRef.current = null;
         pollAttemptsRef.current = 0;
+        resetDeliveryDetails();
         setShowDeliveriesModal(false);
         setResendFeedback(null);
         setResendingIds({});
@@ -336,6 +427,7 @@ export default function Webhooks() {
     const handleViewHistory = async (webhook: Webhook) => {
         activeWebhookIdRef.current = webhook.id;
         pollAttemptsRef.current = 0;
+        resetDeliveryDetails();
         setSelectedWebhook(webhook);
         setDeliveries([]);
         setDeliveriesError('');
@@ -395,6 +487,9 @@ export default function Webhooks() {
                 syncLastDeliveryStatus(endpointId, nextDeliveries);
             }
             setResendFeedback({ message: 'Reenvio agendado com sucesso.', type: 'success' });
+            if (selectedDeliveryIdRef.current === updated.id) {
+                void loadDeliveryAttempts(updated.id);
+            }
         } catch (err) {
             if (activeWebhookIdRef.current !== endpointId) return;
             if (err instanceof Error && err.message === 'Unauthorized - redirected to login') {
@@ -451,8 +546,25 @@ export default function Webhooks() {
             try {
                 const data = await fetchDeliveries(endpointId);
                 if (!cancelled && activeWebhookIdRef.current === endpointId) {
+                    const currentSelectedId = selectedDeliveryIdRef.current;
+                    const prevSelected = currentSelectedId
+                        ? deliveries.find(d => d.id === currentSelectedId)
+                        : undefined;
+                    const nextSelected = currentSelectedId
+                        ? data.deliveries.find(d => d.id === currentSelectedId)
+                        : undefined;
+
                     setDeliveries(data.deliveries);
                     syncLastDeliveryStatus(endpointId, data.deliveries);
+
+                    if (
+                        nextSelected &&
+                        prevSelected &&
+                        (nextSelected.status !== prevSelected.status ||
+                            nextSelected.attempts !== prevSelected.attempts)
+                    ) {
+                        void loadDeliveryAttempts(nextSelected.id);
+                    }
                 }
             } catch {
                 // Falha silenciosa em background; 401 segue no interceptor global
@@ -463,7 +575,32 @@ export default function Webhooks() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [showDeliveriesModal, selectedWebhook, deliveries, syncLastDeliveryStatus]);
+    }, [showDeliveriesModal, selectedWebhook, deliveries, syncLastDeliveryStatus, loadDeliveryAttempts]);
+
+    const selectedDelivery = selectedDeliveryId
+        ? deliveries.find(d => d.id === selectedDeliveryId) ?? null
+        : null;
+
+    const getAttemptStatusCodeBadge = (statusCode?: number) => {
+        if (statusCode === undefined) {
+            return (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-400">
+                    —
+                </span>
+            );
+        }
+        const colorClass =
+            statusCode >= 200 && statusCode < 300
+                ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
+                : statusCode >= 300 && statusCode < 400
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+                    : 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300';
+        return (
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium font-mono ${colorClass}`}>
+                {statusCode}
+            </span>
+        );
+    };
 
     const getDeliveryStatusBadge = (status: Delivery['status']) => {
         const colors: Record<Delivery['status'], string> = {
@@ -817,47 +954,49 @@ export default function Webhooks() {
                                                     </tr>
                                                 </thead>
                                                 <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-700">
-                                                    {deliveries.map((delivery) => (
-                                                        <tr key={delivery.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                                            <td className="px-4 py-4 whitespace-nowrap">
-                                                                {getDeliveryStatusBadge(delivery.status)}
-                                                            </td>
-                                                            <td className="px-4 py-4">
-                                                                <div className="text-sm text-slate-900 dark:text-white font-mono">{delivery.event_type}</div>
-                                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-xs mt-1">{delivery.event_id}</div>
-                                                            </td>
-                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
-                                                                {delivery.attempts}
-                                                            </td>
-                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
-                                                                {new Date(delivery.created_at).toLocaleDateString('pt-BR', {
-                                                                    day: '2-digit',
-                                                                    month: '2-digit',
-                                                                    year: 'numeric',
-                                                                    hour: '2-digit',
-                                                                    minute: '2-digit',
-                                                                    second: '2-digit'
-                                                                })}
-                                                            </td>
-                                                            <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
-                                                                {delivery.next_attempt_at ? (
-                                                                    new Date(delivery.next_attempt_at).toLocaleDateString('pt-BR', {
-                                                                        day: '2-digit',
-                                                                        month: '2-digit',
-                                                                        year: 'numeric',
-                                                                        hour: '2-digit',
-                                                                        minute: '2-digit',
-                                                                        second: '2-digit'
-                                                                    })
-                                                                ) : (
-                                                                    <span className="text-slate-400 dark:text-slate-500">—</span>
-                                                                )}
-                                                            </td>
-                                                            <td className="px-4 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                                                {(() => {
-                                                                    const isResending = Boolean(resendingIds[delivery.id]);
-                                                                    const canResend = RESENDABLE_STATUSES.has(delivery.status);
-                                                                    return (
+                                                    {deliveries.map((delivery) => {
+                                                        const isSelected = selectedDeliveryId === delivery.id;
+                                                        const isResending = Boolean(resendingIds[delivery.id]);
+                                                        const canResend = RESENDABLE_STATUSES.has(delivery.status);
+                                                        return (
+                                                            <tr
+                                                                key={delivery.id}
+                                                                className={
+                                                                    isSelected
+                                                                        ? 'bg-indigo-50/60 dark:bg-indigo-900/20 transition-colors'
+                                                                        : 'hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors'
+                                                                }
+                                                            >
+                                                                <td className="px-4 py-4 whitespace-nowrap">
+                                                                    {getDeliveryStatusBadge(delivery.status)}
+                                                                </td>
+                                                                <td className="px-4 py-4">
+                                                                    <div className="text-sm text-slate-900 dark:text-white font-mono">{delivery.event_type}</div>
+                                                                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-xs mt-1">{delivery.event_id}</div>
+                                                                </td>
+                                                                <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
+                                                                    {delivery.attempts}
+                                                                </td>
+                                                                <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                                                    {formatDateTimeWithSeconds(delivery.created_at)}
+                                                                </td>
+                                                                <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                                                    {delivery.next_attempt_at ? (
+                                                                        formatDateTimeWithSeconds(delivery.next_attempt_at)
+                                                                    ) : (
+                                                                        <span className="text-slate-400 dark:text-slate-500">—</span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                                                    <div className="inline-flex items-center justify-end gap-3">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleToggleDeliveryDetails(delivery.id)}
+                                                                            aria-expanded={isSelected}
+                                                                            className="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white transition-colors"
+                                                                        >
+                                                                            {isSelected ? 'Ocultar' : 'Detalhes'}
+                                                                        </button>
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => handleResend(delivery)}
@@ -871,13 +1010,121 @@ export default function Webhooks() {
                                                                         >
                                                                             {isResending ? 'Reenviando...' : 'Reenviar'}
                                                                         </button>
-                                                                    );
-                                                                })()}
-                                                            </td>
-                                                        </tr>
-                                                    ))}
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
                                                 </tbody>
                                             </table>
+                                            {selectedDelivery && (
+                                                <section
+                                                    aria-labelledby="delivery-details-heading"
+                                                    className="mt-6 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-4"
+                                                >
+                                                    <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
+                                                        <div className="min-w-0">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <h3
+                                                                    id="delivery-details-heading"
+                                                                    className="text-sm font-semibold text-slate-900 dark:text-white"
+                                                                >
+                                                                    Detalhes da entrega
+                                                                </h3>
+                                                                {getDeliveryStatusBadge(selectedDelivery.status)}
+                                                            </div>
+                                                            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                                                                <span className="font-mono break-all">ID: {selectedDelivery.id}</span>
+                                                                <span className="font-mono break-all">Evento: {selectedDelivery.event_type}</span>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={resetDeliveryDetails}
+                                                            className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                                                        >
+                                                            Fechar detalhes
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="mt-4">
+                                                        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+                                                            Histórico de tentativas
+                                                        </h4>
+
+                                                        {attemptsLoading ? (
+                                                            <div className="py-6 text-center text-sm text-slate-500 dark:text-slate-400" role="status">
+                                                                Carregando histórico de tentativas...
+                                                            </div>
+                                                        ) : attemptsError ? (
+                                                            <div
+                                                                className="p-3 bg-red-50 border border-red-200 rounded-md text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300 text-sm flex flex-wrap items-center justify-between gap-3"
+                                                                role="alert"
+                                                            >
+                                                                <span className="break-words">
+                                                                    Erro ao carregar tentativas: {attemptsError}
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => void loadDeliveryAttempts(selectedDelivery.id)}
+                                                                    className="px-3 py-1 text-xs font-medium rounded border border-red-300 text-red-700 hover:bg-red-100 dark:border-red-700 dark:text-red-200 dark:hover:bg-red-900/40 transition-colors"
+                                                                >
+                                                                    Tentar novamente
+                                                                </button>
+                                                            </div>
+                                                        ) : deliveryAttempts.length === 0 ? (
+                                                            <div className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                                                                Ainda não há tentativas registradas para esta entrega.
+                                                            </div>
+                                                        ) : (
+                                                            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                                                                <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
+                                                                    <thead className="bg-slate-50 dark:bg-slate-900/50">
+                                                                        <tr>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Tentativa</th>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status HTTP</th>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Duração</th>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Início</th>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Fim</th>
+                                                                            <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Erro</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                                                                        {deliveryAttempts.map((attempt) => (
+                                                                            <tr key={attempt.id} className="align-top">
+                                                                                <td className="px-3 py-2.5 whitespace-nowrap text-xs font-medium text-slate-900 dark:text-white">
+                                                                                    #{attempt.attempt_number}
+                                                                                </td>
+                                                                                <td className="px-3 py-2.5 whitespace-nowrap text-xs">
+                                                                                    {getAttemptStatusCodeBadge(attempt.status_code)}
+                                                                                </td>
+                                                                                <td className="px-3 py-2.5 whitespace-nowrap text-xs text-slate-700 dark:text-slate-300 font-mono">
+                                                                                    {formatDurationMs(attempt.duration_ms)}
+                                                                                </td>
+                                                                                <td className="px-3 py-2.5 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
+                                                                                    {formatDateTimeWithSeconds(attempt.started_at)}
+                                                                                </td>
+                                                                                <td className="px-3 py-2.5 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
+                                                                                    {formatDateTimeWithSeconds(attempt.finished_at)}
+                                                                                </td>
+                                                                                <td className="px-3 py-2.5 text-xs max-w-xs">
+                                                                                    {attempt.error ? (
+                                                                                        <p className="text-red-700 dark:text-red-300 font-mono whitespace-pre-wrap break-words">
+                                                                                            {attempt.error}
+                                                                                        </p>
+                                                                                    ) : (
+                                                                                        <span className="text-slate-400 dark:text-slate-500">—</span>
+                                                                                    )}
+                                                                                </td>
+                                                                            </tr>
+                                                                        ))}
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </section>
+                                            )}
                                         </div>
                                     )}
                                 </div>

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { BrowserRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import Webhooks from './Webhooks';
-import type { Delivery } from '../lib/webhooksApi';
+import type { Delivery, DeliveryAttempt } from '../lib/webhooksApi';
 
 // Mock localStorage
 const mockLocalStorage = {
@@ -1579,5 +1579,438 @@ describe('Webhooks Page - Status Sync', () => {
 
         expect(within(mainTable).getByText('succeeded')).toBeInTheDocument();
         expect(within(dialog).getByText('succeeded')).toBeInTheDocument();
+    });
+});
+
+describe('Webhooks Page - Delivery Attempts', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockLocalStorage.getItem.mockReturnValue('mock-token');
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        window.history.pushState({}, '', '/');
+    });
+
+    const createMockResponse = (
+        status: number,
+        body: unknown,
+        contentType = 'application/json',
+        statusText = 'OK'
+    ): Response => {
+        const isJson = contentType.includes('application/json');
+        const textBody = typeof body === 'string' ? body : JSON.stringify(body);
+        return {
+            ok: status >= 200 && status < 300,
+            status,
+            statusText,
+            headers: new Headers({ 'content-type': contentType }),
+            json: isJson
+                ? () => Promise.resolve(body)
+                : () => Promise.reject(new Error('Not JSON')),
+            text: () => Promise.resolve(textBody),
+        } as Response;
+    };
+
+    const makeDelivery = (overrides: Partial<Delivery> = {}): Delivery => ({
+        id: 'dlv_att_1',
+        event_id: 'evt_att_1',
+        endpoint_id: 'wh_1',
+        event_type: 'bookmark.created',
+        status: 'dead',
+        attempts: 3,
+        next_attempt_at: null,
+        created_at: '2026-12-20T11:00:00Z',
+        updated_at: '2026-12-20T11:05:00Z',
+        ...overrides,
+    });
+
+    const getDeliveryRow = (dialog: HTMLElement, eventId: string): HTMLTableRowElement => {
+        const row = within(dialog).getByText(eventId).closest('tr');
+        if (!row) {
+            throw new Error(`Row not found for event_id: ${eventId}`);
+        }
+        return row;
+    };
+
+    const openModalWithDeliveries = async (deliveries: Delivery[]) => {
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, mockWebhooks))
+            .mockResolvedValueOnce(createMockResponse(200, { deliveries }));
+
+        renderWithRouter();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Carregando webhooks...')).not.toBeInTheDocument();
+        });
+
+        await userEvent.click(screen.getAllByRole('button', { name: 'Ver Histórico' })[0]);
+
+        const dialog = await screen.findByRole('dialog');
+        await waitFor(() => {
+            expect(within(dialog).queryByText('Carregando histórico de entregas...')).not.toBeInTheDocument();
+        });
+
+        return dialog;
+    };
+
+    it('shows loading indicator and renders attempts including omitted status_code/error and error text', async () => {
+        const delivery = makeDelivery({ id: 'dlv_att_1', event_id: 'evt_att_1' });
+        const dialog = await openModalWithDeliveries([delivery]);
+
+        const attempts: DeliveryAttempt[] = [
+            {
+                id: 10,
+                delivery_id: 'dlv_att_1',
+                attempt_number: 1,
+                started_at: '2026-12-20T11:00:00Z',
+                finished_at: '2026-12-20T11:00:01Z',
+                error: 'dial tcp timeout <script>alert(1)</script>',
+                duration_ms: 1000,
+            },
+            {
+                id: 11,
+                delivery_id: 'dlv_att_1',
+                attempt_number: 2,
+                started_at: '2026-12-20T11:01:00Z',
+                finished_at: '2026-12-20T11:01:00.120Z',
+                duration_ms: 120,
+            },
+            {
+                id: 12,
+                delivery_id: 'dlv_att_1',
+                attempt_number: 3,
+                started_at: '2026-12-20T11:02:00Z',
+                finished_at: '2026-12-20T11:02:00.250Z',
+                status_code: 200,
+                duration_ms: 250,
+            },
+        ];
+
+        let resolveAttempts: ((value: Response) => void) | undefined;
+        vi.mocked(global.fetch).mockReturnValueOnce(
+            new Promise<Response>((resolve) => {
+                resolveAttempts = resolve;
+            })
+        );
+
+        const row = getDeliveryRow(dialog, 'evt_att_1');
+        await userEvent.click(within(row).getByRole('button', { name: 'Detalhes' }));
+
+        expect(within(dialog).getByText('Carregando histórico de tentativas...')).toBeInTheDocument();
+
+        const attemptsCall = vi.mocked(global.fetch).mock.calls[2];
+        expect(attemptsCall[0]).toBe('/api/webhooks/deliveries/dlv_att_1/attempts');
+        expect(attemptsCall[1]?.method).toBe('GET');
+
+        await act(async () => {
+            resolveAttempts?.(createMockResponse(200, { attempts }));
+        });
+
+        await waitFor(() => {
+            expect(within(dialog).queryByText('Carregando histórico de tentativas...')).not.toBeInTheDocument();
+        });
+
+        const detailsSection = within(dialog).getByRole('region', { name: 'Detalhes da entrega' });
+        const attemptRows = within(detailsSection).getAllByRole('row');
+        // 1 header row + 3 attempt rows in backend order
+        expect(attemptRows).toHaveLength(4);
+
+        expect(within(attemptRows[1]).getByText('#1')).toBeInTheDocument();
+        expect(within(attemptRows[1]).getByText('—')).toBeInTheDocument();
+        expect(within(attemptRows[1]).getByText('1000 ms')).toBeInTheDocument();
+        expect(within(attemptRows[1]).getByText('dial tcp timeout <script>alert(1)</script>')).toBeInTheDocument();
+
+        expect(within(attemptRows[2]).getByText('#2')).toBeInTheDocument();
+        expect(within(attemptRows[2]).getAllByText('—')).toHaveLength(2);
+        expect(within(attemptRows[2]).getByText('120 ms')).toBeInTheDocument();
+
+        expect(within(attemptRows[3]).getByText('#3')).toBeInTheDocument();
+        expect(within(attemptRows[3]).getByText('200')).toBeInTheDocument();
+        expect(within(attemptRows[3]).getByText('250 ms')).toBeInTheDocument();
+        expect(within(attemptRows[3]).getByText('—')).toBeInTheDocument();
+    });
+
+    it('shows empty state when delivery has no attempts', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_empty', event_id: 'evt_empty', attempts: 0 }),
+        ]);
+
+        vi.mocked(global.fetch).mockResolvedValueOnce(createMockResponse(200, { attempts: [] }));
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_empty')).getByRole('button', { name: 'Detalhes' }));
+
+        await waitFor(() => {
+            expect(
+                within(dialog).getByText('Ainda não há tentativas registradas para esta entrega.')
+            ).toBeInTheDocument();
+        });
+    });
+
+    it('shows API error message and retries successfully on Tentar novamente', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_err', event_id: 'evt_err' }),
+        ]);
+
+        const retryAttempts: DeliveryAttempt[] = [
+            {
+                id: 99,
+                delivery_id: 'dlv_err',
+                attempt_number: 1,
+                started_at: '2026-12-20T11:00:00Z',
+                finished_at: '2026-12-20T11:00:00.080Z',
+                status_code: 500,
+                error: 'HTTP 500',
+                duration_ms: 80,
+            },
+        ];
+
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(
+                createMockResponse(500, { error: 'failed to load attempts' }, 'application/json', 'Internal Server Error')
+            )
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: retryAttempts }));
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_err')).getByRole('button', { name: 'Detalhes' }));
+
+        await waitFor(() => {
+            expect(
+                within(dialog).getByText('Erro ao carregar tentativas: failed to load attempts')
+            ).toBeInTheDocument();
+        });
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Tentar novamente' }));
+
+        await waitFor(() => {
+            expect(within(dialog).getByText('#1')).toBeInTheDocument();
+        });
+        expect(within(dialog).getByText('500')).toBeInTheDocument();
+        expect(within(dialog).getByText('80 ms')).toBeInTheDocument();
+        expect(within(dialog).getByText('HTTP 500')).toBeInTheDocument();
+    });
+
+    it('preserves global 401 redirect when fetching delivery attempts returns 401', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_401', event_id: 'evt_401' }),
+        ]);
+
+        vi.mocked(global.fetch).mockResolvedValueOnce(
+            createMockResponse(401, 'unauthorized', 'text/plain', 'Unauthorized')
+        );
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_401')).getByRole('button', { name: 'Detalhes' }));
+
+        await waitFor(() => {
+            expect(mockLocalStorage.removeItem).toHaveBeenCalledWith('token');
+        });
+        expect(window.location.pathname).toBe('/login');
+        expect(within(dialog).queryByText(/Erro ao carregar tentativas/i)).not.toBeInTheDocument();
+    });
+
+    it('discards stale response when switching quickly to another delivery', async () => {
+        const deliveryA = makeDelivery({ id: 'dlv_a', event_id: 'evt_a' });
+        const deliveryB = makeDelivery({ id: 'dlv_b', event_id: 'evt_b' });
+        const dialog = await openModalWithDeliveries([deliveryA, deliveryB]);
+
+        let resolveA: ((value: Response) => void) | undefined;
+        let resolveB: ((value: Response) => void) | undefined;
+        vi.mocked(global.fetch)
+            .mockReturnValueOnce(
+                new Promise<Response>((resolve) => {
+                    resolveA = resolve;
+                })
+            )
+            .mockReturnValueOnce(
+                new Promise<Response>((resolve) => {
+                    resolveB = resolve;
+                })
+            );
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_a')).getByRole('button', { name: 'Detalhes' }));
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_b')).getByRole('button', { name: 'Detalhes' }));
+
+        const attemptsB: DeliveryAttempt[] = [
+            {
+                id: 201,
+                delivery_id: 'dlv_b',
+                attempt_number: 1,
+                started_at: '2026-12-20T12:00:00Z',
+                finished_at: '2026-12-20T12:00:00.300Z',
+                status_code: 204,
+                duration_ms: 300,
+            },
+        ];
+        const attemptsA: DeliveryAttempt[] = [
+            {
+                id: 101,
+                delivery_id: 'dlv_a',
+                attempt_number: 1,
+                started_at: '2026-12-20T11:00:00Z',
+                finished_at: '2026-12-20T11:00:01Z',
+                error: 'stale error from delivery A',
+                duration_ms: 999,
+            },
+        ];
+
+        await act(async () => {
+            resolveB?.(createMockResponse(200, { attempts: attemptsB }));
+        });
+
+        await waitFor(() => {
+            expect(within(dialog).getByText('204')).toBeInTheDocument();
+            expect(within(dialog).getByText('300 ms')).toBeInTheDocument();
+        });
+
+        await act(async () => {
+            resolveA?.(createMockResponse(200, { attempts: attemptsA }));
+        });
+
+        expect(within(dialog).getByText('204')).toBeInTheDocument();
+        expect(within(dialog).getByText('300 ms')).toBeInTheDocument();
+        expect(within(dialog).queryByText('stale error from delivery A')).not.toBeInTheDocument();
+        expect(within(dialog).queryByText('999 ms')).not.toBeInTheDocument();
+    });
+
+    it('discards pending attempts response when closing the modal and resets state', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_close', event_id: 'evt_close' }),
+        ]);
+
+        let resolvePending: ((value: Response) => void) | undefined;
+        vi.mocked(global.fetch).mockReturnValueOnce(
+            new Promise<Response>((resolve) => {
+                resolvePending = resolve;
+            })
+        );
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_close')).getByRole('button', { name: 'Detalhes' }));
+        expect(within(dialog).getByText('Carregando histórico de tentativas...')).toBeInTheDocument();
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        await act(async () => {
+            resolvePending?.(
+                createMockResponse(200, {
+                    attempts: [
+                        {
+                            id: 301,
+                            delivery_id: 'dlv_close',
+                            attempt_number: 1,
+                            started_at: '2026-12-20T11:00:00Z',
+                            finished_at: '2026-12-20T11:00:01Z',
+                            error: 'late error after close',
+                            duration_ms: 500,
+                        },
+                    ],
+                })
+            );
+        });
+
+        // Reopen modal and confirm details panel starts closed with no stale attempts
+        vi.mocked(global.fetch).mockResolvedValueOnce(
+            createMockResponse(200, {
+                deliveries: [makeDelivery({ id: 'dlv_close', event_id: 'evt_close' })],
+            })
+        );
+        await userEvent.click(screen.getAllByRole('button', { name: 'Ver Histórico' })[0]);
+        const reopenedDialog = await screen.findByRole('dialog');
+        await waitFor(() => {
+            expect(within(reopenedDialog).queryByText('Carregando histórico de entregas...')).not.toBeInTheDocument();
+        });
+        expect(within(reopenedDialog).queryByText('Detalhes da entrega')).not.toBeInTheDocument();
+        expect(within(reopenedDialog).queryByText('late error after close')).not.toBeInTheDocument();
+    });
+
+    it('re-fetches attempts after successful resend when delivery details stay open, and skips when modal closes', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_resend_att', event_id: 'evt_resend_att', status: 'dead', attempts: 1 }),
+        ]);
+
+        const initialAttempts: DeliveryAttempt[] = [
+            {
+                id: 401,
+                delivery_id: 'dlv_resend_att',
+                attempt_number: 1,
+                started_at: '2026-12-20T11:00:00Z',
+                finished_at: '2026-12-20T11:00:00.500Z',
+                status_code: 500,
+                error: 'first failure',
+                duration_ms: 500,
+            },
+        ];
+        const refreshedAttempts: DeliveryAttempt[] = [
+            ...initialAttempts,
+            {
+                id: 402,
+                delivery_id: 'dlv_resend_att',
+                attempt_number: 2,
+                started_at: '2026-12-20T11:05:00Z',
+                finished_at: '2026-12-20T11:05:00.150Z',
+                status_code: 200,
+                duration_ms: 150,
+            },
+        ];
+
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: initialAttempts }))
+            .mockResolvedValueOnce(
+                createMockResponse(202, { id: 'dlv_resend_att', status: 'pending', attempts: 1 }, 'application/json', 'Accepted')
+            )
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: refreshedAttempts }));
+
+        const row = getDeliveryRow(dialog, 'evt_resend_att');
+        await userEvent.click(within(row).getByRole('button', { name: 'Detalhes' }));
+
+        await waitFor(() => {
+            expect(within(dialog).getByText('first failure')).toBeInTheDocument();
+        });
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+
+        await waitFor(() => {
+            expect(within(dialog).getByText('#2')).toBeInTheDocument();
+            expect(within(dialog).getByText('150 ms')).toBeInTheDocument();
+        });
+        expect(vi.mocked(global.fetch).mock.calls[4][0]).toBe(
+            '/api/webhooks/deliveries/dlv_resend_att/attempts'
+        );
+    });
+
+    it('does not re-fetch attempts if modal closes before resend completes', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_resend_close', event_id: 'evt_resend_close', status: 'dead', attempts: 1 }),
+        ]);
+
+        let resolveResend: ((value: Response) => void) | undefined;
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: [] }))
+            .mockReturnValueOnce(
+                new Promise<Response>((resolve) => {
+                    resolveResend = resolve;
+                })
+            );
+
+        const row = getDeliveryRow(dialog, 'evt_resend_close');
+        await userEvent.click(within(row).getByRole('button', { name: 'Detalhes' }));
+
+        await waitFor(() => {
+            expect(
+                within(dialog).getByText('Ainda não há tentativas registradas para esta entrega.')
+            ).toBeInTheDocument();
+        });
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+
+        await act(async () => {
+            resolveResend?.(
+                createMockResponse(202, { id: 'dlv_resend_close', status: 'pending', attempts: 1 }, 'application/json', 'Accepted')
+            );
+        });
+
+        // 1: webhooks, 2: deliveries, 3: initial attempts, 4: resend — no 5th fetch
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(4);
     });
 });
