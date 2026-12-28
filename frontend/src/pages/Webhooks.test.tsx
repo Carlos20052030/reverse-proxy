@@ -430,6 +430,8 @@ describe('Webhooks Page - Interactions', () => {
 
         const docsLink = within(banner).getByRole('link', { name: /documentação de webhooks/i });
         expect(docsLink).toHaveAttribute('href', '/docs#webhooks');
+        expect(docsLink).toHaveAttribute('target', '_blank');
+        expect(docsLink).toHaveAttribute('rel', 'noopener noreferrer');
 
         await user.click(within(banner).getByRole('button', { name: 'Copiar' }));
         expect(writeTextSpy).toHaveBeenCalledWith(generatedSecret);

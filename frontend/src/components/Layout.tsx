@@ -70,7 +70,13 @@ export function Layout() {
                             </Link>
                             <Link
                                 to="/docs"
-                                className="text-sm font-medium text-slate-500 hover:text-slate-900 dark:hover:text-slate-400 dark:hover:text-slate-100 transition-colors"
+                                className={[
+                                    'text-sm font-medium',
+                                    isActive('/docs') ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400',
+                                    'hover:text-slate-900 dark:hover:text-slate-100',
+                                    'transition-colors',
+                                    isActive('/docs') ? 'border-b-2 border-indigo-600' : 'border-b-2 border-transparent',
+                                ].join(' ')}
                             >
                                 Documentação
                             </Link>

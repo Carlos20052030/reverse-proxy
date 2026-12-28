@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 
 const lb = '{';
@@ -94,7 +95,7 @@ export default function Docs() {
                       <td className="py-3 text-red-600 dark:text-red-400">✗</td>
                     </tr>
                     <tr>
-                      <td className="py-3 font-mono text-slate-900 dark:text-white">/webhooks/*</td>
+                      <td className="py-3 font-mono text-slate-900 dark:text-white">/webhooks*, /deliveries*</td>
                       <td className="py-3 text-green-600 dark:text-green-400">✓</td>
                       <td className="py-3 text-red-600 dark:text-red-400">✗</td>
                     </tr>
@@ -233,18 +234,27 @@ export default function Docs() {
         {/* Webhooks Endpoints */}
         <section id="webhooks" className="bg-white dark:bg-slate-800 rounded-xl p-8 border border-slate-200 dark:border-slate-700 shadow-sm">
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-6">Webhooks</h2>
-          <p className="text-slate-600 dark:text-slate-300 mb-6">
+          <p className="text-slate-600 dark:text-slate-300 mb-3">
             Configure endpoints para receber eventos do dispatcher de webhooks. Disponível no plano Pro.
+          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
+            Base URL direta: <code className="font-mono">https://webhooks.nuntix.com.br</code>. Pelo app web em{' '}
+            <code className="font-mono">https://nuntix.com.br</code>, o proxy encaminha{' '}
+            <code className="font-mono">/api/webhooks/*</code> para o dispatcher removendo o prefixo{' '}
+            <code className="font-mono">/api/webhooks</code> (por exemplo,{' '}
+            <code className="font-mono">GET /api/webhooks/webhooks</code> e{' '}
+            <code className="font-mono">GET /api/webhooks/deliveries</code>).
           </p>
 
           <div className="space-y-6">
             {[
-              { method: 'POST', path: '/webhooks/endpoints', desc: 'Criar endpoint de webhook', auth: true },
-              { method: 'GET', path: '/webhooks/endpoints', desc: 'Listar endpoints de webhook', auth: true },
-              { method: 'GET', path: '/webhooks/endpoints/{id}', desc: 'Obter detalhes do endpoint', auth: true },
-              { method: 'DELETE', path: '/webhooks/endpoints/{id}', desc: 'Excluir endpoint de webhook', auth: true },
-              { method: 'GET', path: '/webhooks/deliveries', desc: 'Listar entregas (filtro por endpoint)', auth: true },
-              { method: 'POST', path: '/webhooks/deliveries/{id}/retry', desc: 'Reenviar entrega falhada', auth: true },
+              { method: 'POST', path: '/webhooks', desc: 'Criar webhook (gera automaticamente o secret e o retorna uma única vez)', auth: true },
+              { method: 'GET', path: '/webhooks', desc: 'Listar webhooks do usuário', auth: true },
+              { method: 'DELETE', path: '/webhooks/{id}', desc: 'Excluir webhook', auth: true },
+              { method: 'POST', path: '/webhooks/{id}/test', desc: 'Disparar evento de teste (webhook.test) para o webhook', auth: true },
+              { method: 'GET', path: '/deliveries', desc: 'Listar entregas de um webhook (query params: endpoint_id e limit, ex.: ?endpoint_id={id}&limit=50)', auth: true },
+              { method: 'GET', path: '/deliveries/{id}/attempts', desc: 'Consultar histórico de tentativas de uma entrega', auth: true },
+              { method: 'POST', path: '/deliveries/{id}/resend', desc: 'Reenviar entrega em status dead ou succeeded', auth: true },
             ].map((endpoint) => (
               <EndpointCard key={`${endpoint.method}-${endpoint.path}`} {...endpoint} />
             ))}
@@ -254,7 +264,9 @@ export default function Docs() {
           <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-700">
             <h3 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Eventos e Payload</h3>
             <p className="text-slate-600 dark:text-slate-300 mb-4">
-              A API publica os seguintes eventos do ciclo de vida dos bookmarks via webhooks:
+              O header <code className="font-mono">X-Webhook-Event-Type</code> informa o tipo do evento entregue.
+              A API publica os eventos do ciclo de vida dos bookmarks abaixo, além de{' '}
+              <code className="font-mono">webhook.test</code> para disparos manuais de teste:
             </p>
 
             <div className="space-y-4 mb-6">
@@ -264,6 +276,7 @@ export default function Docs() {
                 { event: 'bookmark.deleted', method: 'DELETE', path: '/bookmarks/{id}', desc: 'Disparado na exclusão de bookmark', dataFields: 'id (apenas o ID do bookmark removido)' },
                 { event: 'bookmark.tag.added', method: 'POST', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao anexar tag a bookmark', dataFields: 'bookmark_id, tag_id, tag_name' },
                 { event: 'bookmark.tag.removed', method: 'DELETE', path: '/bookmarks/{id}/tags/{tagID}', desc: 'Disparado ao remover tag de bookmark', dataFields: 'bookmark_id, tag_id' },
+                { event: 'webhook.test', method: 'POST', path: '/webhooks/{id}/test', desc: 'Evento de teste disparado manualmente pelo dashboard ou pela API', dataFields: 'message, timestamp' },
               ].map((item) => (
                 <div key={item.event} className="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
                   <div className="flex items-start gap-3">
@@ -306,133 +319,44 @@ export default function Docs() {
 
             <div className="mt-4 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-800">
               <h4 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">Headers de Entrega</h4>
+              <p className="text-sm text-blue-800 dark:text-blue-200 mb-2">
+                Cada entrega enviada via <code className="font-mono">POST</code> inclui os seguintes headers:
+              </p>
               <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1 list-disc list-inside">
-                <li><code className="font-mono">X-Webhook-Event-Type</code>: tipo do evento (ex: <code>push</code>, <code>bookmark.updated</code>)</li>
-                <li><code className="font-mono">X-Webhook-Delivery-ID</code>: UUID único da entrega</li>
-                <li><code className="font-mono">X-Webhook-Timestamp</code>: timestamp Unix da entrega (segundos desde epoch)</li>
-                <li><code className="font-mono">X-Webhook-Signature</code>: HMAC-SHA256 assinado no formato <code>v1=&lt;hex&gt;</code></li>
+                <li><code className="font-mono">Content-Type</code>: <code>application/json</code></li>
+                <li><code className="font-mono">X-Webhook-Timestamp</code>: Unix timestamp em segundos (ex.: <code>1798478537</code>)</li>
+                <li>
+                  <code className="font-mono">X-Webhook-Signature</code>: <code>v1=&lt;hex_minúsculo&gt;</code>, onde o hex é{' '}
+                  <code className="font-mono">HMAC-SHA256(secret, &quot;&lt;timestamp&gt;.&lt;raw_body&gt;&quot;)</code>
+                </li>
+                <li><code className="font-mono">X-Webhook-Delivery-ID</code>: UUID da entrega (<code>delivery.id</code>)</li>
+                <li>
+                  <code className="font-mono">X-Webhook-Event-Type</code>: tipo do evento (<code>webhook.test</code>,{' '}
+                  <code>bookmark.created</code>, <code>bookmark.updated</code>, <code>bookmark.deleted</code>,{' '}
+                  <code>bookmark.tag.added</code> ou <code>bookmark.tag.removed</code>)
+                </li>
                 <li><code className="font-mono">User-Agent</code>: <code>webhook-dispatcher/1.0</code></li>
               </ul>
             </div>
 
             <h4 className="font-semibold text-slate-900 dark:text-white mt-6 mb-3">Verificação de Assinatura HMAC-SHA256</h4>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              Para garantir a autenticidade das entregas, valide o header <code className="font-mono">X-Webhook-Signature</code> usando o secret configurado no endpoint:
+              Para garantir a autenticidade das entregas, valide o header <code className="font-mono">X-Webhook-Signature</code> usando o secret gerado na criação do webhook:
             </p>
 
-            <div className="mb-6">
-              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Node.js (Express)</h5>
-              <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
-{`const crypto = require('crypto');
-
-function verifySignature(req, res, next) {
-  const signature = req.headers['x-webhook-signature'];
-  const timestamp = req.headers['x-webhook-timestamp'];
-  const secret = process.env.WEBHOOK_SECRET; // Seu secret do endpoint
-
-  if (!signature || !timestamp || !secret) {
-    return res.status(401).send('Missing signature, timestamp or secret');
-  }
-
-  // Verificar tolerância de tempo (±300 segundos / 5 minutos)
-  const now = Math.floor(Date.now() / 1000);
-  const ts = parseInt(timestamp, 10);
-  if (Math.abs(now - ts) > 300) {
-    return res.status(401).send('Timestamp too old');
-  }
-
-  // O payload bruto (raw body) é capturado via verify no express.json()
-  const payload = req.rawBody;
-  if (!payload) {
-    return res.status(400).send('Raw body not available - configure express.json({ verify })');
-  }
-
-  // Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" (formato Stripe v1)
-  const signedPayload = timestamp + '.' + payload;
-  const expectedSignature = crypto
-    .createHmac('sha256', secret)
-    .update(signedPayload)
-    .digest('hex');
-
-  // Remover prefixo "v1=" da assinatura recebida
-  const receivedSignature = signature.startsWith('v1=') ? signature.slice(3) : signature;
-
-  const sigBuf = Buffer.from(receivedSignature, 'hex');
-  const expBuf = Buffer.from(expectedSignature, 'hex');
-
-  // Valida comprimento antes de timingSafeEqual para evitar exceção
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return res.status(401).send('Invalid signature');
-  }
-
-  next();
-}
-
-// Configuração: capture rawBody ANTES do parser JSON
-app.use(express.json({
-  verify: (req, _res, buf) => { req.rawBody = buf; }
-}));
-
-// Uso: app.post('/webhook', verifySignature, handler);
-`}
-              </pre>
-            </div>
-
-            <div className="mb-6">
-              <h5 className="font-medium text-slate-900 dark:text-white mb-2">Python (FastAPI)</h5>
-              <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
-{`import hmac
-import hashlib
-import time
-from fastapi import Request, HTTPException, Depends
-
-WEBHOOK_SECRET = "seu-secret-do-endpoint"
-
-async def verify_signature(request: Request):
-    signature = request.headers.get("X-Webhook-Signature")
-    timestamp = request.headers.get("X-Webhook-Timestamp")
-
-    if not signature or not timestamp:
-        raise HTTPException(status_code=401, detail="Missing signature or timestamp")
-
-    # Verificar tolerância de tempo (±300 segundos / 5 minutos)
-    now = int(time.time())
-    ts = int(timestamp)
-    if abs(now - ts) > 300:
-        raise HTTPException(status_code=401, detail="Timestamp too old")
-
-    body = await request.body()
-
-    # Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" (formato Stripe v1)
-    signed_payload = f"{timestamp}.{body.decode()}"
-    expected_signature = hmac.new(
-        WEBHOOK_SECRET.encode(),
-        signed_payload.encode(),
-        hashlib.sha256
-    ).hexdigest()
-
-    # Remover prefixo "v1=" da assinatura recebida
-    received_signature = signature[3:] if signature.startswith("v1=") else signature
-
-    if not hmac.compare_digest(received_signature, expected_signature):
-        raise HTTPException(status_code=401, detail="Invalid signature")
-
-# Uso: @app.post("/webhook")
-# async def webhook(request: Request, _: None = Depends(verify_signature)):
-#     ...
-`}
-              </pre>
-            </div>
+            <CopyableCodeBlock title="Node.js (Express)" code={NODE_HMAC_EXAMPLE} />
+            <CopyableCodeBlock title="Python (FastAPI)" code={PYTHON_HMAC_EXAMPLE} />
+            <CopyableCodeBlock title="Go (net/http)" code={GO_HMAC_EXAMPLE} />
 
             <div className="p-4 bg-amber-50 dark:bg-amber-900/30 rounded-lg border border-amber-200 dark:border-amber-800">
               <h5 className="font-semibold text-amber-900 dark:text-amber-100 mb-2">Importante</h5>
               <ul className="text-sm text-amber-800 dark:text-amber-200 space-y-1 list-disc list-inside">
-                <li>Use o <strong>corpo bruto (raw body)</strong> da requisição para calcular o HMAC, não o JSON parseado</li>
-                <li>Configure o middleware para capturar o <code className="font-mono">raw body</code> antes do parser JSON</li>
-                <li>Use comparação em tempo constante (<code className="font-mono">crypto.timingSafeEqual</code> / <code className="font-mono">hmac.compare_digest</code>) para evitar timing attacks</li>
-                <li>O secret é configurado na criação do endpoint via <code className="font-mono">POST /webhooks/endpoints</code></li>
-                <li>O HMAC é calculado sobre <code className="font-mono">&lt;timestamp&gt;.&lt;raw_body&gt;</code> (formato Stripe v1)</li>
-                <li>Valide o timestamp (<code className="font-mono">X-Webhook-Timestamp</code>) com tolerância de ±300s para evitar replay attacks</li>
+                <li>Guarde o <code className="font-mono">secret</code> assim que criar o webhook via <code className="font-mono">POST /webhooks</code> (ou <code className="font-mono">POST /api/webhooks/webhooks</code>): ele é exibido <strong>uma única vez</strong> e não pode ser recuperado depois</li>
+                <li>Use os <strong>bytes crus (raw body)</strong> da requisição para calcular o HMAC, antes de qualquer parser JSON</li>
+                <li>Configure o middleware ou handler para capturar o <code className="font-mono">raw body</code> antes de parsear o JSON</li>
+                <li>Valide o prefixo <code className="font-mono">v1=</code> e calcule o HMAC-SHA256 sobre <code className="font-mono">&quot;&lt;timestamp&gt;.&lt;raw_body&gt;&quot;</code></li>
+                <li>Use comparação em tempo constante (<code className="font-mono">crypto.timingSafeEqual</code>, <code className="font-mono">hmac.compare_digest</code> ou <code className="font-mono">hmac.Equal</code>) para evitar timing attacks</li>
+                <li>Valide <code className="font-mono">X-Webhook-Timestamp</code> com janela de tolerância de ±300s (5 minutos) para evitar replay attacks</li>
               </ul>
             </div>
           </div>
@@ -588,6 +512,291 @@ async def verify_signature(request: Request):
         </footer>
       </div>
     </>
+  );
+}
+
+// HMAC-SHA256 verification examples
+const NODE_HMAC_EXAMPLE = `const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(req, res, next) {
+  const signature = req.headers['x-webhook-signature'];
+  const timestamp = req.headers['x-webhook-timestamp'];
+  const secret = process.env.WEBHOOK_SECRET;
+
+  if (typeof signature !== 'string' || typeof timestamp !== 'string' || !secret) {
+    return res.status(401).send('Missing signature, timestamp or secret');
+  }
+
+  // Validar timestamp Unix em segundos e janela de tolerância (±300s contra replay)
+  if (!/^\\d+$/.test(timestamp)) {
+    return res.status(401).send('Invalid timestamp');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const ts = Number(timestamp);
+  if (Math.abs(now - ts) > 300) {
+    return res.status(401).send('Timestamp outside tolerance window');
+  }
+
+  // Validar prefixo obrigatório "v1=" e formato hex minúsculo (SHA-256 = 64 chars)
+  if (!signature.startsWith('v1=')) {
+    return res.status(401).send('Invalid signature prefix');
+  }
+  const receivedHex = signature.slice(3);
+  if (!/^[0-9a-f]{64}$/.test(receivedHex)) {
+    return res.status(401).send('Invalid signature format');
+  }
+
+  // Usar os bytes crus (raw body) capturados antes do parse JSON
+  if (!Buffer.isBuffer(req.rawBody)) {
+    return res.status(400).send('Raw body not available - configure express.json({ verify })');
+  }
+
+  // Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" em bytes
+  const signedPayload = Buffer.concat([
+    Buffer.from(\`\${timestamp}.\`, 'utf8'),
+    req.rawBody,
+  ]);
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(signedPayload)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(receivedHex, 'hex');
+  const expBuf = Buffer.from(expectedHex, 'hex');
+
+  // Comparação em tempo constante
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return res.status(401).send('Invalid signature');
+  }
+
+  next();
+}
+
+// Capture o rawBody em bytes ANTES do parse JSON
+app.use(express.json({
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
+
+app.post('/webhook', verifySignature, (req, res) => {
+  const eventType = req.headers['x-webhook-event-type'];
+  const deliveryId = req.headers['x-webhook-delivery-id'];
+  console.log({ eventType, deliveryId, payload: req.body });
+  res.sendStatus(200);
+});`;
+
+const PYTHON_HMAC_EXAMPLE = `import hashlib
+import hmac
+import json
+import os
+import re
+import time
+from fastapi import Depends, FastAPI, HTTPException, Request
+
+app = FastAPI()
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
+
+async def verify_signature(request: Request) -> bytes:
+    signature = request.headers.get("X-Webhook-Signature")
+    timestamp = request.headers.get("X-Webhook-Timestamp")
+
+    if not signature or not timestamp:
+        raise HTTPException(status_code=401, detail="Missing signature or timestamp")
+
+    # Validar timestamp Unix em segundos e janela de tolerância (±300s contra replay)
+    if not (timestamp.isascii() and timestamp.isdigit()):
+        raise HTTPException(status_code=401, detail="Invalid timestamp")
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid timestamp")
+
+    if abs(int(time.time()) - ts) > 300:
+        raise HTTPException(status_code=401, detail="Timestamp outside tolerance window")
+
+    # Validar prefixo obrigatório "v1=" e formato hex minúsculo (SHA-256 = 64 chars)
+    if not signature.startswith("v1="):
+        raise HTTPException(status_code=401, detail="Invalid signature prefix")
+    received_hex = signature[3:]
+    if not re.fullmatch(r"[0-9a-f]{64}", received_hex):
+        raise HTTPException(status_code=401, detail="Invalid signature format")
+
+    # Ler o corpo bruto (raw body) em bytes antes de qualquer parse JSON
+    raw_body = await request.body()
+
+    # Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" em bytes
+    signed_payload = f"{timestamp}.".encode("utf-8") + raw_body
+    expected_hex = hmac.new(
+        WEBHOOK_SECRET.encode("utf-8"),
+        signed_payload,
+        hashlib.sha256,
+    ).hexdigest()
+
+    # Comparação em tempo constante
+    if not hmac.compare_digest(received_hex, expected_hex):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+
+    return raw_body
+
+@app.post("/webhook")
+async def webhook(request: Request, raw_body: bytes = Depends(verify_signature)):
+    event_type = request.headers.get("X-Webhook-Event-Type")
+    delivery_id = request.headers.get("X-Webhook-Delivery-ID")
+    payload = json.loads(raw_body)
+    return {"received": True, "event_type": event_type, "delivery_id": delivery_id, "id": payload.get("id")}`;
+
+const GO_HMAC_EXAMPLE = `package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func webhookHandler(secret string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if secret == "" {
+			http.Error(w, "webhook secret not configured", http.StatusInternalServerError)
+			return
+		}
+
+		signature := r.Header.Get("X-Webhook-Signature")
+		timestamp := r.Header.Get("X-Webhook-Timestamp")
+
+		if signature == "" || timestamp == "" {
+			http.Error(w, "missing signature or timestamp", http.StatusUnauthorized)
+			return
+		}
+
+		// Validar timestamp Unix em segundos e janela de tolerância (±300s contra replay)
+		ts, err := strconv.ParseInt(timestamp, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid timestamp", http.StatusUnauthorized)
+			return
+		}
+		now := time.Now().Unix()
+		if ts < now-300 || ts > now+300 {
+			http.Error(w, "timestamp outside tolerance window", http.StatusUnauthorized)
+			return
+		}
+
+		// Validar prefixo obrigatório "v1=" e decodificar hex minúsculo
+		receivedHex, ok := strings.CutPrefix(signature, "v1=")
+		if !ok || receivedHex != strings.ToLower(receivedHex) {
+			http.Error(w, "invalid signature format", http.StatusUnauthorized)
+			return
+		}
+		receivedMAC, err := hex.DecodeString(receivedHex)
+		if err != nil {
+			http.Error(w, "invalid signature encoding", http.StatusUnauthorized)
+			return
+		}
+
+		// Ler o corpo bruto (raw body) em bytes antes de qualquer parse JSON
+		rawBody, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "failed to read body", http.StatusBadRequest)
+			return
+		}
+
+		// Calcular HMAC-SHA256 sobre "<timestamp>.<raw_body>" em bytes
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(timestamp))
+		mac.Write([]byte("."))
+		mac.Write(rawBody)
+		expectedMAC := mac.Sum(nil)
+
+		// Comparação em tempo constante
+		if !hmac.Equal(receivedMAC, expectedMAC) {
+			http.Error(w, "invalid signature", http.StatusUnauthorized)
+			return
+		}
+
+		// Parseie o JSON somente após a assinatura ser validada
+		var payload map[string]any
+		if err := json.Unmarshal(rawBody, &payload); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+
+		_ = r.Header.Get("X-Webhook-Event-Type")
+		_ = r.Header.Get("X-Webhook-Delivery-ID")
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func main() {
+	secret := os.Getenv("WEBHOOK_SECRET")
+	if secret == "" {
+		log.Fatal("WEBHOOK_SECRET is required")
+	}
+	http.HandleFunc("/webhook", webhookHandler(secret))
+	_ = http.ListenAndServe(":8080", nil)
+}`;
+
+interface CopyableCodeBlockProps {
+  title: string;
+  code: string;
+}
+
+function CopyableCodeBlock({ title, code }: CopyableCodeBlockProps) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      timerRef.current = setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 2000);
+    } catch {
+      // Clipboard API indisponível ou permissão negada
+    }
+  };
+
+  return (
+    <div className="mb-6">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <h5 className="font-medium text-slate-900 dark:text-white">{title}</h5>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title={`Copiar exemplo ${title}`}
+          className="px-3 py-1 text-xs font-medium rounded border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600 transition-colors"
+        >
+          {copied ? 'Copiado!' : 'Copiar'}
+        </button>
+      </div>
+      <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
+        {code}
+      </pre>
+    </div>
   );
 }
 

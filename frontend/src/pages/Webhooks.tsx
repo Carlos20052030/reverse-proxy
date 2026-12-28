@@ -864,6 +864,8 @@ export default function Webhooks() {
                                         Veja como validar a assinatura HMAC-SHA256 na{' '}
                                         <Link
                                             to="/docs#webhooks"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
                                             className="underline font-semibold hover:text-green-900 dark:hover:text-white"
                                         >
                                             documentação de webhooks

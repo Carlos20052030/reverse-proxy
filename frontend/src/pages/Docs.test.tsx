@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { BrowserRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import Docs from './Docs';
@@ -17,7 +18,8 @@ Object.defineProperty(window, 'localStorage', {
 });
 
 // Mock window.confirm
-window.confirm = vi.fn(() => true);
+const mockConfirm = vi.fn(() => true);
+window.confirm = mockConfirm;
 
 // Mock fetch
 global.fetch = vi.fn();
@@ -40,7 +42,7 @@ describe('Docs Page - Rendering', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockLocalStorage.getItem.mockReturnValue('mock-token');
-        window.confirm.mockReturnValue(true);
+        mockConfirm.mockReturnValue(true);
     });
 
     it('renders the page title', () => {
@@ -85,9 +87,77 @@ describe('Docs Page - Rendering', () => {
         expectTextInDocument('GET/api-keys');
     });
 
-    it('renders webhooks endpoints section', () => {
+    it('renders webhooks section with real production endpoints and without deprecated routes', () => {
         renderWithRouter();
         expect(screen.getByText('Webhooks')).toBeInTheDocument();
+
+        expectTextInDocument('POST/webhooks');
+        expectTextInDocument('GET/webhooks');
+        expectTextInDocument('DELETE/webhooks/{id}');
+        expectTextInDocument('POST/webhooks/{id}/test');
+        expectTextInDocument('GET/deliveries');
+        expectTextInDocument('GET/deliveries/{id}/attempts');
+        expectTextInDocument('POST/deliveries/{id}/resend');
+
+        expect(document.body.textContent).not.toContain('/webhooks/endpoints');
+        expect(document.body.textContent).not.toContain('/deliveries/{id}/retry');
+    });
+
+    it('documents real webhook delivery headers and event types without push', () => {
+        renderWithRouter();
+
+        expectTextInDocument('Content-Type');
+        expectTextInDocument('application/json');
+        expectTextInDocument('X-Webhook-Timestamp');
+        expectTextInDocument('X-Webhook-Signature');
+        expectTextInDocument('X-Webhook-Delivery-ID');
+        expectTextInDocument('X-Webhook-Event-Type');
+        expectTextInDocument('User-Agent');
+        expectTextInDocument('webhook-dispatcher/1.0');
+        expectTextInDocument('webhook.test');
+        expectTextInDocument('bookmark.created');
+        expectTextInDocument('bookmark.updated');
+        expectTextInDocument('bookmark.deleted');
+        expectTextInDocument('bookmark.tag.added');
+        expectTextInDocument('bookmark.tag.removed');
+
+        const webhooksSection = document.getElementById('webhooks');
+        expect(webhooksSection).not.toBeNull();
+        expect(webhooksSection?.textContent).not.toMatch(/\bpush\b/i);
+    });
+
+    it('renders HMAC verification examples for Node.js, Python, and Go', () => {
+        renderWithRouter();
+
+        expect(screen.getByText('Node.js (Express)')).toBeInTheDocument();
+        expect(screen.getByText('Python (FastAPI)')).toBeInTheDocument();
+        expect(screen.getByText('Go (net/http)')).toBeInTheDocument();
+
+        expectTextInDocument('crypto.timingSafeEqual');
+        expectTextInDocument('hmac.compare_digest');
+        expectTextInDocument('crypto/hmac');
+        expectTextInDocument('hmac.Equal');
+    });
+
+    it('copies HMAC example code and displays temporary feedback', async () => {
+        const user = userEvent.setup();
+        const writeTextMock = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: writeTextMock },
+            configurable: true,
+        });
+
+        renderWithRouter();
+
+        const copyButtons = screen.getAllByRole('button', { name: 'Copiar' });
+        expect(copyButtons).toHaveLength(3);
+
+        await user.click(copyButtons[2]);
+
+        expect(writeTextMock).toHaveBeenCalledTimes(1);
+        expect(writeTextMock.mock.calls[0][0]).toContain('crypto/hmac');
+        expect(writeTextMock.mock.calls[0][0]).toContain('hmac.Equal');
+        expect(screen.getByRole('button', { name: 'Copiado!' })).toBeInTheDocument();
     });
 
     it('renders billing endpoints section', () => {
