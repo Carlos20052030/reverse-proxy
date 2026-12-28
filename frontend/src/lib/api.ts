@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom';
 
 const API_BASE_URL = '';
 
-interface RequestOptions extends RequestInit {
+export interface RequestOptions extends RequestInit {
   requiresAuth?: boolean;
   _retry?: boolean;
 }
@@ -118,9 +118,21 @@ async function refreshAccessToken(): Promise<string | null> {
 }
 
 /**
- * Core fetch wrapper with global 401 interceptor and silent token refresh
+ * Returns true when an error indicates the auth interceptor already triggered a redirect to /login.
  */
-async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise<Response> {
+export function isAuthRedirectError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message === 'Unauthorized - redirected to login' ||
+      error.message === 'Token refresh failed')
+  );
+}
+
+/**
+ * Shared fetch wrapper with global 401 interceptor and silent token refresh.
+ * Coordinates concurrent 401 refreshes across API clients via a single in-flight refresh lock.
+ */
+export async function fetchWithAuthRefresh(url: string, options: RequestOptions = {}): Promise<Response> {
   const { requiresAuth = true, _retry = false, headers = {}, ...fetchOptions } = options;
 
   const requestHeaders: HeadersInit = {
@@ -135,10 +147,7 @@ async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise
     }
   }
 
-  // Debug: log the exact URL being requested
-  console.log('[apiFetch] Request URL:', `${API_BASE_URL}${endpoint}`);
-
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+  const response = await fetch(url, {
     ...fetchOptions,
     headers: requestHeaders,
   });
@@ -146,7 +155,7 @@ async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise
   // Global 401 interceptor with silent token refresh
   if (response.status === 401) {
     // Don't try to refresh the refresh endpoint itself to avoid infinite loops
-    const isRefreshEndpoint = endpoint === '/api/auth/refresh';
+    const isRefreshEndpoint = url === `${API_BASE_URL}/api/auth/refresh` || url === '/api/auth/refresh';
 
     // If already retried, or it's the refresh endpoint, or no refresh token, redirect to login
     if (_retry || isRefreshEndpoint || !getRefreshToken()) {
@@ -160,7 +169,7 @@ async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise
         failedRequestsQueue.push({ resolve, reject });
       }).then((): Promise<Response> => {
         // Retry the original request with the new token
-        return apiFetch(endpoint, { ...options, _retry: true });
+        return fetchWithAuthRefresh(url, { ...options, _retry: true });
       });
     }
 
@@ -172,7 +181,7 @@ async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise
       if (newToken) {
         // Refresh successful - process queued requests and retry the original
         processQueue(null, newToken);
-        return apiFetch(endpoint, { ...options, _retry: true });
+        return fetchWithAuthRefresh(url, { ...options, _retry: true });
       } else {
         // Refresh failed - process queue with error and redirect to login
         const refreshError = new Error('Token refresh failed');
@@ -192,6 +201,13 @@ async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise
   }
 
   return response;
+}
+
+/**
+ * Core fetch wrapper with global 401 interceptor and silent token refresh
+ */
+async function apiFetch(endpoint: string, options: RequestOptions = {}): Promise<Response> {
+  return fetchWithAuthRefresh(`${API_BASE_URL}${endpoint}`, options);
 }
 
 /**

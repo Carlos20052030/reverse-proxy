@@ -1392,6 +1392,107 @@ describe('Webhooks Page - Delivery Resend', () => {
         expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(4);
     });
 
+    it('clears resend success banner when delivery transitions to succeeded or dead via polling', async () => {
+        const dialog = await openModalWithDeliveries([makeDelivery({ id: 'dlv_banner_1', event_id: 'evt_banner_1', status: 'dead', attempts: 2 })]);
+
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(
+                createMockResponse(202, { id: 'dlv_banner_1', status: 'pending', attempts: 2 }, 'application/json', 'Accepted')
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_banner_1', event_id: 'evt_banner_1', status: 'queued', attempts: 2 })],
+                })
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_banner_1', event_id: 'evt_banner_1', status: 'dead', attempts: 3 })],
+                })
+            );
+
+        const row = getDeliveryRow(dialog, 'evt_banner_1');
+        const resendButton = within(row).getByRole('button', { name: 'Reenviar' });
+
+        vi.useFakeTimers();
+        await act(async () => {
+            fireEvent.click(resendButton);
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(within(dialog).getByText('Reenvio agendado com sucesso.')).toBeInTheDocument();
+
+        // Still active (queued): banner remains visible
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+        expect(within(row).getByText('queued')).toBeInTheDocument();
+        expect(within(dialog).getByText('Reenvio agendado com sucesso.')).toBeInTheDocument();
+
+        // Reaches terminal status (dead): success banner is cleared automatically
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+        expect(within(row).getByText('dead')).toBeInTheDocument();
+        expect(within(dialog).queryByText('Reenvio agendado com sucesso.')).not.toBeInTheDocument();
+
+        // Resend again and verify banner is also cleared on transition to succeeded
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(
+                createMockResponse(202, { id: 'dlv_banner_1', status: 'pending', attempts: 3 }, 'application/json', 'Accepted')
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_banner_1', event_id: 'evt_banner_1', status: 'succeeded', attempts: 4 })],
+                })
+            );
+
+        await act(async () => {
+            fireEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+            await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(within(dialog).getByText('Reenvio agendado com sucesso.')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+        expect(within(row).getByText('succeeded')).toBeInTheDocument();
+        expect(within(dialog).queryByText('Reenvio agendado com sucesso.')).not.toBeInTheDocument();
+    });
+
+    it('preserves 409 conflict banner even after polling transitions delivery to terminal status', async () => {
+        const dialog = await openModalWithDeliveries([makeDelivery({ id: 'dlv_409_keep', event_id: 'evt_409_keep' })]);
+
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(
+                createMockResponse(409, { error: 'delivery already queued' }, 'application/json', 'Conflict')
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_409_keep', event_id: 'evt_409_keep', status: 'in_flight', attempts: 6 })],
+                })
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_409_keep', event_id: 'evt_409_keep', status: 'succeeded', attempts: 6 })],
+                })
+            );
+
+        vi.useFakeTimers();
+        await act(async () => {
+            fireEvent.click(within(getDeliveryRow(dialog, 'evt_409_keep')).getByRole('button', { name: 'Reenviar' }));
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(within(dialog).getByText('Entrega já está em processamento ou na fila.')).toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+
+        expect(within(getDeliveryRow(dialog, 'evt_409_keep')).getByText('succeeded')).toBeInTheDocument();
+        expect(within(dialog).getByText('Entrega já está em processamento ou na fila.')).toBeInTheDocument();
+    });
+
     it('stops polling automatically when status reaches dead', async () => {
         const dialog = await openModalWithDeliveries([makeDelivery({ status: 'succeeded', attempts: 1 })]);
 
@@ -1923,7 +2024,7 @@ describe('Webhooks Page - Delivery Attempts', () => {
         expect(within(reopenedDialog).queryByText('late error after close')).not.toBeInTheDocument();
     });
 
-    it('re-fetches attempts after successful resend when delivery details stay open, and skips when modal closes', async () => {
+    it('does not double-fetch attempts immediately after resend, and refreshes once when polling detects change', async () => {
         const dialog = await openModalWithDeliveries([
             makeDelivery({ id: 'dlv_resend_att', event_id: 'evt_resend_att', status: 'dead', attempts: 1 }),
         ]);
@@ -1958,6 +2059,11 @@ describe('Webhooks Page - Delivery Attempts', () => {
             .mockResolvedValueOnce(
                 createMockResponse(202, { id: 'dlv_resend_att', status: 'pending', attempts: 1 }, 'application/json', 'Accepted')
             )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_resend_att', event_id: 'evt_resend_att', status: 'succeeded', attempts: 2 })],
+                })
+            )
             .mockResolvedValueOnce(createMockResponse(200, { attempts: refreshedAttempts }));
 
         const row = getDeliveryRow(dialog, 'evt_resend_att');
@@ -1967,15 +2073,295 @@ describe('Webhooks Page - Delivery Attempts', () => {
             expect(within(dialog).getByText('first failure')).toBeInTheDocument();
         });
 
-        await userEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
-
-        await waitFor(() => {
-            expect(within(dialog).getByText('#2')).toBeInTheDocument();
-            expect(within(dialog).getByText('150 ms')).toBeInTheDocument();
+        vi.useFakeTimers();
+        await act(async () => {
+            fireEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+            await vi.advanceTimersByTimeAsync(0);
         });
+
+        // 1: webhooks, 2: deliveries, 3: initial attempts, 4: POST resend — NO immediate GET attempts
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(4);
+        expect(vi.mocked(global.fetch).mock.calls[3][0]).toBe(
+            '/api/webhooks/deliveries/dlv_resend_att/resend'
+        );
+        expect(within(dialog).getByText('Reenvio agendado com sucesso.')).toBeInTheDocument();
+        expect(within(dialog).getByText('first failure')).toBeInTheDocument();
+
+        // After polling interval, deliveries updates to succeeded/attempts=2 and fetches attempts once
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+
+        expect(vi.mocked(global.fetch)).toHaveBeenCalledTimes(6);
         expect(vi.mocked(global.fetch).mock.calls[4][0]).toBe(
+            '/api/webhooks/deliveries?endpoint_id=wh_1&limit=50'
+        );
+        expect(vi.mocked(global.fetch).mock.calls[5][0]).toBe(
             '/api/webhooks/deliveries/dlv_resend_att/attempts'
         );
+        expect(within(dialog).getByText('#2')).toBeInTheDocument();
+        expect(within(dialog).getByText('150 ms')).toBeInTheDocument();
+        expect(within(dialog).queryByText('Reenvio agendado com sucesso.')).not.toBeInTheDocument();
+    });
+
+    it('refreshes delivery status and attempts via Atualizar without clearing existing table rows', async () => {
+        const dialog = await openModalWithDeliveries([
+            makeDelivery({ id: 'dlv_ref', event_id: 'evt_ref', status: 'dead', attempts: 1 }),
+        ]);
+
+        const initialAttempts: DeliveryAttempt[] = [
+            {
+                id: 501,
+                delivery_id: 'dlv_ref',
+                attempt_number: 1,
+                started_at: '2026-12-20T11:00:00Z',
+                finished_at: '2026-12-20T11:00:00.500Z',
+                status_code: 500,
+                error: 'initial error',
+                duration_ms: 500,
+            },
+        ];
+        const updatedAttempts: DeliveryAttempt[] = [
+            ...initialAttempts,
+            {
+                id: 502,
+                delivery_id: 'dlv_ref',
+                attempt_number: 2,
+                started_at: '2026-12-20T11:02:00Z',
+                finished_at: '2026-12-20T11:02:00.100Z',
+                status_code: 200,
+                duration_ms: 100,
+            },
+        ];
+
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: initialAttempts }))
+            .mockResolvedValueOnce(
+                createMockResponse(202, { id: 'dlv_ref', status: 'pending', attempts: 1 }, 'application/json', 'Accepted')
+            );
+
+        const row = getDeliveryRow(dialog, 'evt_ref');
+        await userEvent.click(within(row).getByRole('button', { name: 'Detalhes' }));
+        await waitFor(() => {
+            expect(within(dialog).getByText('initial error')).toBeInTheDocument();
+        });
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+        await waitFor(() => {
+            expect(within(dialog).getByText('Reenvio agendado com sucesso.')).toBeInTheDocument();
+        });
+
+        let resolveDeliveries!: (res: Response) => void;
+        let resolveAttempts!: (res: Response) => void;
+        vi.mocked(global.fetch)
+            .mockReturnValueOnce(new Promise<Response>((resolve) => { resolveDeliveries = resolve; }))
+            .mockReturnValueOnce(new Promise<Response>((resolve) => { resolveAttempts = resolve; }));
+
+        const detailsSection = within(dialog).getByRole('region', { name: 'Detalhes da entrega' });
+        const refreshButton = within(detailsSection).getByRole('button', { name: 'Atualizar' });
+        await userEvent.click(refreshButton);
+
+        // While refreshing: button is disabled and existing table rows remain visible (no flicker)
+        expect(within(detailsSection).getByRole('button', { name: 'Atualizando...' })).toBeDisabled();
+        expect(within(detailsSection).getByText('initial error')).toBeInTheDocument();
+        expect(within(detailsSection).queryByText('Carregando histórico de tentativas...')).not.toBeInTheDocument();
+
+        await act(async () => {
+            resolveDeliveries(
+                createMockResponse(200, {
+                    deliveries: [makeDelivery({ id: 'dlv_ref', event_id: 'evt_ref', status: 'succeeded', attempts: 2 })],
+                })
+            );
+            resolveAttempts(createMockResponse(200, { attempts: updatedAttempts }));
+        });
+
+        await waitFor(() => {
+            expect(within(detailsSection).getByRole('button', { name: 'Atualizar' })).toBeEnabled();
+        });
+        expect(within(detailsSection).getByText('succeeded')).toBeInTheDocument();
+        expect(within(detailsSection).getByText('#2')).toBeInTheDocument();
+        expect(within(detailsSection).getByText('100 ms')).toBeInTheDocument();
+        expect(within(dialog).queryByText('Reenvio agendado com sucesso.')).not.toBeInTheDocument();
+    });
+
+    it('discards out-of-order Atualizar response when switching to another delivery', async () => {
+        const deliveryA = makeDelivery({ id: 'dlv_sw_a', event_id: 'evt_sw_a', status: 'dead', attempts: 1 });
+        const deliveryB = makeDelivery({ id: 'dlv_sw_b', event_id: 'evt_sw_b', status: 'succeeded', attempts: 1 });
+        const dialog = await openModalWithDeliveries([deliveryA, deliveryB]);
+
+        vi.mocked(global.fetch).mockResolvedValueOnce(
+            createMockResponse(200, {
+                attempts: [
+                    {
+                        id: 601,
+                        delivery_id: 'dlv_sw_a',
+                        attempt_number: 1,
+                        started_at: '2026-12-20T11:00:00Z',
+                        finished_at: '2026-12-20T11:00:00.200Z',
+                        error: 'error A',
+                        duration_ms: 200,
+                    },
+                ],
+            })
+        );
+
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_sw_a')).getByRole('button', { name: 'Detalhes' }));
+        await waitFor(() => {
+            expect(within(dialog).getByText('error A')).toBeInTheDocument();
+        });
+
+        let resolveRefreshDeliveries!: (res: Response) => void;
+        let resolveRefreshAttemptsA!: (res: Response) => void;
+        let resolveAttemptsB!: (res: Response) => void;
+
+        vi.mocked(global.fetch)
+            .mockReturnValueOnce(new Promise<Response>((resolve) => { resolveRefreshDeliveries = resolve; }))
+            .mockReturnValueOnce(new Promise<Response>((resolve) => { resolveRefreshAttemptsA = resolve; }))
+            .mockReturnValueOnce(new Promise<Response>((resolve) => { resolveAttemptsB = resolve; }));
+
+        const detailsSection = within(dialog).getByRole('region', { name: 'Detalhes da entrega' });
+        await userEvent.click(within(detailsSection).getByRole('button', { name: 'Atualizar' }));
+
+        // Switch to delivery B while refresh of A is in flight
+        await userEvent.click(within(getDeliveryRow(dialog, 'evt_sw_b')).getByRole('button', { name: 'Detalhes' }));
+
+        await act(async () => {
+            resolveAttemptsB(
+                createMockResponse(200, {
+                    attempts: [
+                        {
+                            id: 602,
+                            delivery_id: 'dlv_sw_b',
+                            attempt_number: 1,
+                            started_at: '2026-12-20T12:00:00Z',
+                            finished_at: '2026-12-20T12:00:00.090Z',
+                            status_code: 201,
+                            duration_ms: 90,
+                        },
+                    ],
+                })
+            );
+        });
+
+        await waitFor(() => {
+            expect(within(dialog).getByText('201')).toBeInTheDocument();
+            expect(within(dialog).getByText('90 ms')).toBeInTheDocument();
+        });
+
+        // Late resolution of delivery A's refresh must be discarded
+        await act(async () => {
+            resolveRefreshDeliveries(createMockResponse(200, { deliveries: [deliveryA, deliveryB] }));
+            resolveRefreshAttemptsA(
+                createMockResponse(200, {
+                    attempts: [
+                        {
+                            id: 603,
+                            delivery_id: 'dlv_sw_a',
+                            attempt_number: 2,
+                            started_at: '2026-12-20T11:05:00Z',
+                            finished_at: '2026-12-20T11:05:00.888Z',
+                            error: 'stale refresh from A',
+                            duration_ms: 888,
+                        },
+                    ],
+                })
+            );
+        });
+
+        expect(within(dialog).getByText('201')).toBeInTheDocument();
+        expect(within(dialog).queryByText('stale refresh from A')).not.toBeInTheDocument();
+        expect(within(dialog).queryByText('888 ms')).not.toBeInTheDocument();
+    });
+
+    it('reactivates polling via Atualizar after max polling attempts expire while delivery stays active', async () => {
+        const deadDelivery = makeDelivery({ id: 'dlv_poll_reset', event_id: 'evt_poll_reset', status: 'dead', attempts: 1 });
+        const pendingDelivery = makeDelivery({ id: 'dlv_poll_reset', event_id: 'evt_poll_reset', status: 'pending', attempts: 1 });
+        const dialog = await openModalWithDeliveries([deadDelivery]);
+
+        vi.mocked(global.fetch).mockResolvedValueOnce(createMockResponse(200, { attempts: [] }));
+        const row = getDeliveryRow(dialog, 'evt_poll_reset');
+        await userEvent.click(within(row).getByRole('button', { name: 'Detalhes' }));
+        await waitFor(() => {
+            expect(within(dialog).getByText('Ainda não há tentativas registradas para esta entrega.')).toBeInTheDocument();
+        });
+
+        vi.useFakeTimers();
+
+        // Trigger resend under fake timers so the polling timer uses fake timers
+        vi.mocked(global.fetch).mockResolvedValueOnce(
+            createMockResponse(202, { id: 'dlv_poll_reset', status: 'pending', attempts: 1 }, 'application/json', 'Accepted')
+        );
+        await act(async () => {
+            fireEvent.click(within(row).getByRole('button', { name: 'Reenviar' }));
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        const callsBeforeExhaustion = vi.mocked(global.fetch).mock.calls.length;
+
+        // Exhaust all 10 polling attempts with delivery still pending
+        for (let i = 0; i < 10; i += 1) {
+            vi.mocked(global.fetch).mockResolvedValueOnce(
+                createMockResponse(200, { deliveries: [{ ...pendingDelivery }] })
+            );
+        }
+
+        for (let i = 0; i < 10; i += 1) {
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1500);
+            });
+        }
+
+        const callsAfterExhaustion = vi.mocked(global.fetch).mock.calls.length;
+        expect(callsAfterExhaustion).toBe(callsBeforeExhaustion + 10);
+
+        // Advancing further does not poll because limit (10) was reached
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        });
+        expect(vi.mocked(global.fetch).mock.calls.length).toBe(callsAfterExhaustion);
+
+        // Clicking Atualizar resets poll counter and fetches deliveries + attempts
+        vi.mocked(global.fetch)
+            .mockResolvedValueOnce(createMockResponse(200, { deliveries: [{ ...pendingDelivery }] }))
+            .mockResolvedValueOnce(createMockResponse(200, { attempts: [] }))
+            // Next polling tick succeeds and fetches updated attempts
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    deliveries: [{ ...pendingDelivery, status: 'succeeded', attempts: 2 }],
+                })
+            )
+            .mockResolvedValueOnce(
+                createMockResponse(200, {
+                    attempts: [
+                        {
+                            id: 701,
+                            delivery_id: 'dlv_poll_reset',
+                            attempt_number: 2,
+                            started_at: '2026-12-20T12:10:00Z',
+                            finished_at: '2026-12-20T12:10:00.075Z',
+                            status_code: 200,
+                            duration_ms: 75,
+                        },
+                    ],
+                })
+            );
+
+        const detailsSection = within(dialog).getByRole('region', { name: 'Detalhes da entrega' });
+        await act(async () => {
+            fireEvent.click(within(detailsSection).getByRole('button', { name: 'Atualizar' }));
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(vi.mocked(global.fetch).mock.calls.length).toBe(callsAfterExhaustion + 2);
+
+        // Polling is active again after 1500ms and transitions to succeeded
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1500);
+        });
+
+        expect(within(detailsSection).getByText('succeeded')).toBeInTheDocument();
+        expect(within(detailsSection).getByText('75 ms')).toBeInTheDocument();
+        expect(within(dialog).queryByText('Reenvio agendado com sucesso.')).not.toBeInTheDocument();
     });
 
     it('does not re-fetch attempts if modal closes before resend completes', async () => {

@@ -11,6 +11,7 @@ type WebhookEventValue = typeof WEBHOOK_EVENTS[number]['value'];
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { isAuthRedirectError } from '../lib/api';
 import webhooksApi, {
     safeJson,
     fetchDeliveries,
@@ -22,6 +23,7 @@ import webhooksApi, {
 } from '../lib/webhooksApi';
 
 const RESENDABLE_STATUSES: ReadonlySet<Delivery['status']> = new Set(['dead', 'succeeded']);
+const TERMINAL_DELIVERY_STATUSES: ReadonlySet<Delivery['status']> = new Set(['succeeded', 'dead']);
 const ACTIVE_DELIVERY_STATUSES: ReadonlySet<Delivery['status']> = new Set(['pending', 'queued', 'in_flight']);
 const DELIVERY_POLL_INTERVAL_MS = 1500;
 const MAX_DELIVERY_POLL_ATTEMPTS = 10;
@@ -76,14 +78,20 @@ export default function Webhooks() {
     const [deliveriesLoading, setDeliveriesLoading] = useState(false);
     const [deliveriesError, setDeliveriesError] = useState('');
     const [resendingIds, setResendingIds] = useState<Record<string, boolean>>({});
-    const [resendFeedback, setResendFeedback] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+    const [resendFeedback, setResendFeedback] = useState<{
+        message: string;
+        type: 'success' | 'error' | 'info';
+        deliveryId?: string;
+    } | null>(null);
     const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
     const [deliveryAttempts, setDeliveryAttempts] = useState<DeliveryAttempt[]>([]);
     const [attemptsLoading, setAttemptsLoading] = useState(false);
+    const [refreshingDetails, setRefreshingDetails] = useState(false);
     const [attemptsError, setAttemptsError] = useState('');
     const activeWebhookIdRef = useRef<string | null>(null);
     const selectedDeliveryIdRef = useRef<string | null>(null);
     const attemptsRequestIdRef = useRef(0);
+    const detailsRefreshIdRef = useRef(0);
     const pollAttemptsRef = useRef(0);
     const mountedRef = useRef(true);
     const testPollTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -113,7 +121,7 @@ export default function Webhooks() {
             const data = await safeJson<Webhook[]>(res);
             setWebhooks(Array.isArray(data) ? data : []);
         } catch (err) {
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+            if (err instanceof Error && !isAuthRedirectError(err)) {
                 setError(err.message);
             }
         } finally {
@@ -246,7 +254,7 @@ export default function Webhooks() {
             fetchWebhooks();
             scheduleWebhookRefresh(webhookId);
         } catch (err) {
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+            if (err instanceof Error && !isAuthRedirectError(err)) {
                 const errorMessage = err.message;
                 setToast({ message: `Erro ao enviar evento de teste: ${errorMessage}`, type: 'error' });
                 console.error('Test event failed:', err);
@@ -301,7 +309,7 @@ export default function Webhooks() {
             setNewSecret('');
         } catch (err) {
             // Ensure ANY error is displayed on screen (only for non-403 errors)
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login' && err.message !== 'plan_limit_reached') {
+            if (err instanceof Error && !isAuthRedirectError(err) && err.message !== 'plan_limit_reached') {
                 const errorMessage = err.message;
                 setModalError(errorMessage);
                 // Also log to console for debugging
@@ -333,7 +341,7 @@ export default function Webhooks() {
             setWebhooks(prev => prev.filter(w => w.id !== webhookIdToDelete));
             setToast({ message: 'Webhook excluído com sucesso.', type: 'success' });
         } catch (err) {
-            if (err instanceof Error && err.message !== 'Unauthorized - redirected to login') {
+            if (!isAuthRedirectError(err)) {
                 setError(err instanceof Error ? err.message : 'Unknown error');
                 setToast({ message: `Erro ao excluir webhook: ${err instanceof Error ? err.message : 'Unknown error'}`, type: 'error' });
             }
@@ -348,22 +356,49 @@ export default function Webhooks() {
         setWebhookIdToDelete(null);
     };
 
+    const applyDeliveriesUpdate = useCallback((endpointId: string, nextDeliveries: Delivery[]) => {
+        setDeliveries(nextDeliveries);
+        syncLastDeliveryStatus(endpointId, nextDeliveries);
+        setResendFeedback(prev => {
+            if (!prev || prev.type !== 'success' || !prev.deliveryId) {
+                return prev;
+            }
+            const tracked = nextDeliveries.find(d => d.id === prev.deliveryId);
+            if (tracked && TERMINAL_DELIVERY_STATUSES.has(tracked.status)) {
+                return null;
+            }
+            return prev;
+        });
+    }, [syncLastDeliveryStatus]);
+
     const resetDeliveryDetails = useCallback(() => {
         selectedDeliveryIdRef.current = null;
         attemptsRequestIdRef.current += 1;
+        detailsRefreshIdRef.current += 1;
         setSelectedDeliveryId(null);
         setDeliveryAttempts([]);
         setAttemptsError('');
         setAttemptsLoading(false);
+        setRefreshingDetails(false);
     }, []);
 
-    const loadDeliveryAttempts = useCallback(async (deliveryId: string) => {
+    const loadDeliveryAttempts = useCallback(async (
+        deliveryId: string,
+        options?: { preserveExisting?: boolean }
+    ) => {
+        const preserveExisting = options?.preserveExisting ?? false;
         const requestId = ++attemptsRequestIdRef.current;
+        if (!preserveExisting) {
+            detailsRefreshIdRef.current += 1;
+            setRefreshingDetails(false);
+        }
         selectedDeliveryIdRef.current = deliveryId;
         setSelectedDeliveryId(deliveryId);
-        setDeliveryAttempts([]);
+        if (!preserveExisting) {
+            setDeliveryAttempts([]);
+            setAttemptsLoading(true);
+        }
         setAttemptsError('');
-        setAttemptsLoading(true);
 
         try {
             const data = await fetchDeliveryAttempts(deliveryId);
@@ -385,7 +420,7 @@ export default function Webhooks() {
             ) {
                 return;
             }
-            if (err instanceof Error && err.message === 'Unauthorized - redirected to login') {
+            if (isAuthRedirectError(err)) {
                 return;
             }
             const message =
@@ -406,6 +441,48 @@ export default function Webhooks() {
             }
         }
     }, []);
+
+    const handleRefreshDeliveryDetails = async () => {
+        const endpointId = selectedWebhook?.id ?? null;
+        const deliveryId = selectedDeliveryIdRef.current;
+        if (!endpointId || !deliveryId || refreshingDetails || attemptsLoading) {
+            return;
+        }
+
+        const refreshId = ++detailsRefreshIdRef.current;
+        pollAttemptsRef.current = 0;
+        setRefreshingDetails(true);
+
+        const refreshDeliveriesPromise = fetchDeliveries(endpointId)
+            .then((data) => {
+                if (
+                    mountedRef.current &&
+                    activeWebhookIdRef.current === endpointId &&
+                    detailsRefreshIdRef.current === refreshId
+                ) {
+                    applyDeliveriesUpdate(endpointId, data.deliveries);
+                }
+            })
+            .catch((err) => {
+                if (isAuthRedirectError(err)) {
+                    return;
+                }
+                // Atualização silenciosa da lista; erros de tentativas são exibidos no painel
+            });
+
+        await Promise.all([
+            refreshDeliveriesPromise,
+            loadDeliveryAttempts(deliveryId, { preserveExisting: true }),
+        ]);
+
+        if (
+            mountedRef.current &&
+            activeWebhookIdRef.current === endpointId &&
+            detailsRefreshIdRef.current === refreshId
+        ) {
+            setRefreshingDetails(false);
+        }
+    };
 
     const handleToggleDeliveryDetails = (deliveryId: string) => {
         if (selectedDeliveryIdRef.current === deliveryId) {
@@ -446,7 +523,7 @@ export default function Webhooks() {
             if (
                 activeWebhookIdRef.current === webhook.id &&
                 err instanceof Error &&
-                err.message !== 'Unauthorized - redirected to login'
+                !isAuthRedirectError(err)
             ) {
                 setDeliveriesError(err.message);
             }
@@ -486,13 +563,14 @@ export default function Webhooks() {
             if (endpointId) {
                 syncLastDeliveryStatus(endpointId, nextDeliveries);
             }
-            setResendFeedback({ message: 'Reenvio agendado com sucesso.', type: 'success' });
-            if (selectedDeliveryIdRef.current === updated.id) {
-                void loadDeliveryAttempts(updated.id);
-            }
+            setResendFeedback({
+                message: 'Reenvio agendado com sucesso.',
+                type: 'success',
+                deliveryId: updated.id,
+            });
         } catch (err) {
             if (activeWebhookIdRef.current !== endpointId) return;
-            if (err instanceof Error && err.message === 'Unauthorized - redirected to login') {
+            if (isAuthRedirectError(err)) {
                 return;
             }
 
@@ -506,8 +584,7 @@ export default function Webhooks() {
                     try {
                         const data = await fetchDeliveries(endpointId);
                         if (activeWebhookIdRef.current === endpointId) {
-                            setDeliveries(data.deliveries);
-                            syncLastDeliveryStatus(endpointId, data.deliveries);
+                            applyDeliveriesUpdate(endpointId, data.deliveries);
                         }
                     } catch {
                         // Atualização silenciosa; o alerta de 409 já foi exibido
@@ -554,8 +631,7 @@ export default function Webhooks() {
                         ? data.deliveries.find(d => d.id === currentSelectedId)
                         : undefined;
 
-                    setDeliveries(data.deliveries);
-                    syncLastDeliveryStatus(endpointId, data.deliveries);
+                    applyDeliveriesUpdate(endpointId, data.deliveries);
 
                     if (
                         nextSelected &&
@@ -563,7 +639,7 @@ export default function Webhooks() {
                         (nextSelected.status !== prevSelected.status ||
                             nextSelected.attempts !== prevSelected.attempts)
                     ) {
-                        void loadDeliveryAttempts(nextSelected.id);
+                        void loadDeliveryAttempts(nextSelected.id, { preserveExisting: true });
                     }
                 }
             } catch {
@@ -575,7 +651,7 @@ export default function Webhooks() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [showDeliveriesModal, selectedWebhook, deliveries, syncLastDeliveryStatus, loadDeliveryAttempts]);
+    }, [showDeliveriesModal, selectedWebhook, deliveries, applyDeliveriesUpdate, loadDeliveryAttempts]);
 
     const selectedDelivery = selectedDeliveryId
         ? deliveries.find(d => d.id === selectedDeliveryId) ?? null
@@ -1038,13 +1114,23 @@ export default function Webhooks() {
                                                                 <span className="font-mono break-all">Evento: {selectedDelivery.event_type}</span>
                                                             </div>
                                                         </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={resetDeliveryDetails}
-                                                            className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-                                                        >
-                                                            Fechar detalhes
-                                                        </button>
+                                                        <div className="inline-flex items-center gap-3">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => void handleRefreshDeliveryDetails()}
+                                                                disabled={attemptsLoading || refreshingDetails}
+                                                                className="text-xs font-medium text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                            >
+                                                                {refreshingDetails ? 'Atualizando...' : 'Atualizar'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={resetDeliveryDetails}
+                                                                className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                                                            >
+                                                                Fechar detalhes
+                                                            </button>
+                                                        </div>
                                                     </div>
 
                                                     <div className="mt-4">
