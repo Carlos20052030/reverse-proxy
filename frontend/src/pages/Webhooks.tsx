@@ -66,7 +66,8 @@ export default function Webhooks() {
     const [isPlanLimitError, setIsPlanLimitError] = useState(false);
     const [newUrl, setNewUrl] = useState('');
     const [newEvents, setNewEvents] = useState<WebhookEventValue[]>(WEBHOOK_EVENTS.map(e => e.value));
-    const [newSecret, setNewSecret] = useState('');
+    const [createdWebhookSecret, setCreatedWebhookSecret] = useState<string | null>(null);
+    const [createdSecretCopied, setCreatedSecretCopied] = useState(false);
 
     // Toast notification state
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -77,6 +78,7 @@ export default function Webhooks() {
     const [deliveries, setDeliveries] = useState<Delivery[]>([]);
     const [deliveriesLoading, setDeliveriesLoading] = useState(false);
     const [deliveriesError, setDeliveriesError] = useState('');
+    const [deliveriesRefreshError, setDeliveriesRefreshError] = useState('');
     const [resendingIds, setResendingIds] = useState<Record<string, boolean>>({});
     const [resendFeedback, setResendFeedback] = useState<{
         message: string;
@@ -90,10 +92,12 @@ export default function Webhooks() {
     const [attemptsError, setAttemptsError] = useState('');
     const activeWebhookIdRef = useRef<string | null>(null);
     const selectedDeliveryIdRef = useRef<string | null>(null);
+    const deliveriesRequestIdRef = useRef(0);
     const attemptsRequestIdRef = useRef(0);
     const detailsRefreshIdRef = useRef(0);
     const pollAttemptsRef = useRef(0);
     const mountedRef = useRef(true);
+    const secretCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const testPollTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
     const testPollAttemptsRef = useRef<Record<string, number>>({});
 
@@ -137,6 +141,10 @@ export default function Webhooks() {
         const timers = testPollTimersRef.current;
         return () => {
             mountedRef.current = false;
+            if (secretCopiedTimerRef.current) {
+                clearTimeout(secretCopiedTimerRef.current);
+                secretCopiedTimerRef.current = null;
+            }
             Object.values(timers).forEach(clearTimeout);
             Object.keys(timers).forEach(key => delete timers[key]);
         };
@@ -264,9 +272,34 @@ export default function Webhooks() {
         }
     };
 
+    const handleDismissWebhookSecret = () => {
+        if (secretCopiedTimerRef.current) {
+            clearTimeout(secretCopiedTimerRef.current);
+            secretCopiedTimerRef.current = null;
+        }
+        setCreatedWebhookSecret(null);
+        setCreatedSecretCopied(false);
+    };
+
+    const handleCopyWebhookSecret = async () => {
+        if (!createdWebhookSecret) return;
+        try {
+            await navigator.clipboard.writeText(createdWebhookSecret);
+            setCreatedSecretCopied(true);
+            if (secretCopiedTimerRef.current) {
+                clearTimeout(secretCopiedTimerRef.current);
+            }
+            secretCopiedTimerRef.current = setTimeout(() => {
+                setCreatedSecretCopied(false);
+                secretCopiedTimerRef.current = null;
+            }, 2000);
+        } catch {
+            setToast({ message: 'Erro ao copiar segredo do webhook', type: 'error' });
+        }
+    };
+
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
-        setIsSubmitting(true);
         setError('');
         setModalError('');
         setIsPlanLimitError(false);
@@ -276,6 +309,8 @@ export default function Webhooks() {
             setModalError('Selecione pelo menos um evento para o webhook');
             return;
         }
+
+        setIsSubmitting(true);
 
         try {
             const res = await webhooksApi.post('/webhooks', {
@@ -303,10 +338,18 @@ export default function Webhooks() {
             // Use functional update to avoid stale closure
             setWebhooks(prev => [data, ...prev]);
 
+            if (typeof data.secret === 'string' && data.secret.trim()) {
+                if (secretCopiedTimerRef.current) {
+                    clearTimeout(secretCopiedTimerRef.current);
+                    secretCopiedTimerRef.current = null;
+                }
+                setCreatedWebhookSecret(data.secret);
+                setCreatedSecretCopied(false);
+            }
+
             setShowModal(false);
             setNewUrl('');
             setNewEvents(WEBHOOK_EVENTS.map(e => e.value));
-            setNewSecret('');
         } catch (err) {
             // Ensure ANY error is displayed on screen (only for non-403 errors)
             if (err instanceof Error && !isAuthRedirectError(err) && err.message !== 'plan_limit_reached') {
@@ -357,6 +400,7 @@ export default function Webhooks() {
     };
 
     const applyDeliveriesUpdate = useCallback((endpointId: string, nextDeliveries: Delivery[]) => {
+        setDeliveriesRefreshError('');
         setDeliveries(nextDeliveries);
         syncLastDeliveryStatus(endpointId, nextDeliveries);
         setResendFeedback(prev => {
@@ -378,6 +422,7 @@ export default function Webhooks() {
         setSelectedDeliveryId(null);
         setDeliveryAttempts([]);
         setAttemptsError('');
+        setDeliveriesRefreshError('');
         setAttemptsLoading(false);
         setRefreshingDetails(false);
     }, []);
@@ -450,7 +495,9 @@ export default function Webhooks() {
         }
 
         const refreshId = ++detailsRefreshIdRef.current;
+        const deliveriesRequestId = ++deliveriesRequestIdRef.current;
         pollAttemptsRef.current = 0;
+        setDeliveriesRefreshError('');
         setRefreshingDetails(true);
 
         const refreshDeliveriesPromise = fetchDeliveries(endpointId)
@@ -458,6 +505,7 @@ export default function Webhooks() {
                 if (
                     mountedRef.current &&
                     activeWebhookIdRef.current === endpointId &&
+                    deliveriesRequestIdRef.current === deliveriesRequestId &&
                     detailsRefreshIdRef.current === refreshId
                 ) {
                     applyDeliveriesUpdate(endpointId, data.deliveries);
@@ -467,7 +515,20 @@ export default function Webhooks() {
                 if (isAuthRedirectError(err)) {
                     return;
                 }
-                // Atualização silenciosa da lista; erros de tentativas são exibidos no painel
+                if (
+                    mountedRef.current &&
+                    activeWebhookIdRef.current === endpointId &&
+                    deliveriesRequestIdRef.current === deliveriesRequestId &&
+                    detailsRefreshIdRef.current === refreshId
+                ) {
+                    const message =
+                        err instanceof WebhooksApiError
+                            ? err.message
+                            : err instanceof Error && err.message
+                                ? err.message
+                                : 'Não foi possível atualizar a lista de entregas.';
+                    setDeliveriesRefreshError(message);
+                }
             });
 
         await Promise.all([
@@ -494,8 +555,10 @@ export default function Webhooks() {
 
     const closeDeliveriesModal = () => {
         activeWebhookIdRef.current = null;
+        deliveriesRequestIdRef.current += 1;
         pollAttemptsRef.current = 0;
         resetDeliveryDetails();
+        setDeliveriesRefreshError('');
         setShowDeliveriesModal(false);
         setResendFeedback(null);
         setResendingIds({});
@@ -503,11 +566,13 @@ export default function Webhooks() {
 
     const handleViewHistory = async (webhook: Webhook) => {
         activeWebhookIdRef.current = webhook.id;
+        const deliveriesRequestId = ++deliveriesRequestIdRef.current;
         pollAttemptsRef.current = 0;
         resetDeliveryDetails();
         setSelectedWebhook(webhook);
         setDeliveries([]);
         setDeliveriesError('');
+        setDeliveriesRefreshError('');
         setResendFeedback(null);
         setResendingIds({});
         setDeliveriesLoading(true);
@@ -515,20 +580,29 @@ export default function Webhooks() {
 
         try {
             const data = await fetchDeliveries(webhook.id);
-            if (activeWebhookIdRef.current === webhook.id) {
-                setDeliveries(data.deliveries);
-                syncLastDeliveryStatus(webhook.id, data.deliveries);
+            if (
+                mountedRef.current &&
+                activeWebhookIdRef.current === webhook.id &&
+                deliveriesRequestIdRef.current === deliveriesRequestId
+            ) {
+                applyDeliveriesUpdate(webhook.id, data.deliveries);
             }
         } catch (err) {
             if (
+                mountedRef.current &&
                 activeWebhookIdRef.current === webhook.id &&
+                deliveriesRequestIdRef.current === deliveriesRequestId &&
                 err instanceof Error &&
                 !isAuthRedirectError(err)
             ) {
                 setDeliveriesError(err.message);
             }
         } finally {
-            if (activeWebhookIdRef.current === webhook.id) {
+            if (
+                mountedRef.current &&
+                activeWebhookIdRef.current === webhook.id &&
+                deliveriesRequestIdRef.current === deliveriesRequestId
+            ) {
                 setDeliveriesLoading(false);
             }
         }
@@ -545,8 +619,9 @@ export default function Webhooks() {
 
         try {
             const updated = await resendDelivery(delivery.id);
-            if (activeWebhookIdRef.current !== endpointId) return;
+            if (!mountedRef.current || activeWebhookIdRef.current !== endpointId) return;
 
+            deliveriesRequestIdRef.current += 1;
             pollAttemptsRef.current = 0;
             const nextDeliveries = deliveries.map(d =>
                 d.id === updated.id
@@ -569,7 +644,7 @@ export default function Webhooks() {
                 deliveryId: updated.id,
             });
         } catch (err) {
-            if (activeWebhookIdRef.current !== endpointId) return;
+            if (!mountedRef.current || activeWebhookIdRef.current !== endpointId) return;
             if (isAuthRedirectError(err)) {
                 return;
             }
@@ -580,10 +655,15 @@ export default function Webhooks() {
                     type: 'info',
                 });
                 if (endpointId) {
+                    const deliveriesRequestId = ++deliveriesRequestIdRef.current;
                     pollAttemptsRef.current = 0;
                     try {
                         const data = await fetchDeliveries(endpointId);
-                        if (activeWebhookIdRef.current === endpointId) {
+                        if (
+                            mountedRef.current &&
+                            activeWebhookIdRef.current === endpointId &&
+                            deliveriesRequestIdRef.current === deliveriesRequestId
+                        ) {
                             applyDeliveriesUpdate(endpointId, data.deliveries);
                         }
                     } catch {
@@ -596,7 +676,7 @@ export default function Webhooks() {
             const message = err instanceof Error ? err.message : 'Erro desconhecido';
             setResendFeedback({ message: `Erro ao reenviar entrega: ${message}`, type: 'error' });
         } finally {
-            if (activeWebhookIdRef.current === endpointId) {
+            if (mountedRef.current && activeWebhookIdRef.current === endpointId) {
                 setResendingIds(prev => {
                     const next = { ...prev };
                     delete next[delivery.id];
@@ -608,7 +688,7 @@ export default function Webhooks() {
 
     // Polling curto enquanto o modal estiver aberto e houver entrega ativa (pending/queued/in_flight)
     useEffect(() => {
-        if (!showDeliveriesModal || !selectedWebhook) return;
+        if (!showDeliveriesModal || !selectedWebhook || refreshingDetails) return;
         const hasActive = deliveries.some(d => ACTIVE_DELIVERY_STATUSES.has(d.status));
         if (!hasActive) {
             pollAttemptsRef.current = 0;
@@ -619,10 +699,17 @@ export default function Webhooks() {
         let cancelled = false;
         const endpointId = selectedWebhook.id;
         const timer = setTimeout(async () => {
+            if (cancelled || activeWebhookIdRef.current !== endpointId) return;
+            const deliveriesRequestId = ++deliveriesRequestIdRef.current;
             pollAttemptsRef.current += 1;
             try {
                 const data = await fetchDeliveries(endpointId);
-                if (!cancelled && activeWebhookIdRef.current === endpointId) {
+                if (
+                    !cancelled &&
+                    mountedRef.current &&
+                    activeWebhookIdRef.current === endpointId &&
+                    deliveriesRequestIdRef.current === deliveriesRequestId
+                ) {
                     const currentSelectedId = selectedDeliveryIdRef.current;
                     const prevSelected = currentSelectedId
                         ? deliveries.find(d => d.id === currentSelectedId)
@@ -651,7 +738,7 @@ export default function Webhooks() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [showDeliveriesModal, selectedWebhook, deliveries, applyDeliveriesUpdate, loadDeliveryAttempts]);
+    }, [showDeliveriesModal, selectedWebhook, deliveries, refreshingDetails, applyDeliveriesUpdate, loadDeliveryAttempts]);
 
     const selectedDelivery = selectedDeliveryId
         ? deliveries.find(d => d.id === selectedDeliveryId) ?? null
@@ -738,6 +825,61 @@ export default function Webhooks() {
                 {toast && (
                     <div className={`mb-6 p-4 rounded-md ${toast.type === 'success' ? 'bg-green-50 border border-green-200 text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : toast.type === 'error' ? 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300' : 'bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'}`} role="alert">
                         {toast.message}
+                    </div>
+                )}
+
+                {/* One-time Webhook Secret Banner */}
+                {createdWebhookSecret && (
+                    <div
+                        className="bg-green-50 border-l-4 border-green-500 p-4 mb-6 rounded-md dark:bg-green-900/20 dark:border-green-800"
+                        role="status"
+                        aria-label="Segredo do webhook criado"
+                    >
+                        <div className="flex items-start justify-between gap-4">
+                            <div className="flex-1 min-w-0">
+                                <h3 className="text-sm font-medium text-green-800 dark:text-green-300">
+                                    Webhook criado com sucesso!
+                                </h3>
+                                <div className="mt-2 text-sm text-green-700 dark:text-green-300">
+                                    <p>
+                                        Salve este segredo agora. Ele será exibido uma única vez e não poderá ser mostrado novamente.
+                                    </p>
+                                    <div className="flex items-center gap-2 mt-2">
+                                        <code
+                                            className="block flex-1 p-2 bg-green-100 rounded text-slate-800 font-mono break-all cursor-pointer dark:bg-green-900/30 dark:text-green-100"
+                                            onClick={handleCopyWebhookSecret}
+                                        >
+                                            {createdWebhookSecret}
+                                        </code>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyWebhookSecret}
+                                            className="px-3 py-1.5 text-xs font-medium rounded bg-green-200 text-green-800 hover:bg-green-300 dark:bg-green-800 dark:text-green-100 dark:hover:bg-green-700 transition-colors shrink-0"
+                                            title="Copiar segredo"
+                                        >
+                                            {createdSecretCopied ? 'Copiado!' : 'Copiar'}
+                                        </button>
+                                    </div>
+                                    <p className="mt-2 text-xs text-green-800 dark:text-green-200">
+                                        Veja como validar a assinatura HMAC-SHA256 na{' '}
+                                        <Link
+                                            to="/docs#webhooks"
+                                            className="underline font-semibold hover:text-green-900 dark:hover:text-white"
+                                        >
+                                            documentação de webhooks
+                                        </Link>
+                                        .
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleDismissWebhookSecret}
+                                className="px-2.5 py-1 text-xs font-medium rounded border border-green-300 text-green-800 hover:bg-green-100 dark:border-green-700 dark:text-green-200 dark:hover:bg-green-900/40 transition-colors shrink-0"
+                            >
+                                Dispensar
+                            </button>
+                        </div>
                     </div>
                 )}
 
@@ -925,21 +1067,8 @@ export default function Webhooks() {
                                         )}
                                     </fieldset>
 
-                                    <div>
-                                        <label htmlFor="secret" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                                            Secret (opcional)
-                                        </label>
-                                        <input
-                                            type="text"
-                                            id="secret"
-                                            value={newSecret}
-                                            onChange={(e) => setNewSecret(e.target.value)}
-                                            placeholder="Deixe em branco para gerar automaticamente"
-                                            className="w-full px-4 py-2 border border-slate-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-700 dark:border-slate-600 dark:text-white dark:placeholder-slate-400"
-                                        />
-                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                            Usado para assinar o payload (HMAC-SHA256). Se vazio, será gerado um automaticamente.
-                                        </p>
+                                    <div className="p-3 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-md text-xs text-slate-600 dark:text-slate-300">
+                                        O segredo de assinatura <code className="font-mono">HMAC-SHA256</code> será gerado automaticamente e exibido uma única vez após a criação.
                                     </div>
 
                                     <div className="flex justify-end gap-3 pt-4">
@@ -949,7 +1078,6 @@ export default function Webhooks() {
                                                 setShowModal(false);
                                                 setNewUrl('');
                                                 setNewEvents(WEBHOOK_EVENTS.map(e => e.value));
-                                                setNewSecret('');
                                                 setModalError("");
                                                 setIsPlanLimitError(false);
                                             }}
@@ -1048,7 +1176,12 @@ export default function Webhooks() {
                                                                 </td>
                                                                 <td className="px-4 py-4">
                                                                     <div className="text-sm text-slate-900 dark:text-white font-mono">{delivery.event_type}</div>
-                                                                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-xs mt-1">{delivery.event_id}</div>
+                                                                    <div
+                                                                        className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all max-w-xs mt-1"
+                                                                        title="Event ID"
+                                                                    >
+                                                                        {delivery.event_id}
+                                                                    </div>
                                                                 </td>
                                                                 <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-300">
                                                                     {delivery.attempts}
@@ -1110,7 +1243,8 @@ export default function Webhooks() {
                                                                 {getDeliveryStatusBadge(selectedDelivery.status)}
                                                             </div>
                                                             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                                                                <span className="font-mono break-all">ID: {selectedDelivery.id}</span>
+                                                                <span className="font-mono break-all">Delivery ID: {selectedDelivery.id}</span>
+                                                                <span className="font-mono break-all">Event ID: {selectedDelivery.event_id}</span>
                                                                 <span className="font-mono break-all">Evento: {selectedDelivery.event_type}</span>
                                                             </div>
                                                         </div>
@@ -1132,6 +1266,15 @@ export default function Webhooks() {
                                                             </button>
                                                         </div>
                                                     </div>
+
+                                                    {deliveriesRefreshError && (
+                                                        <div
+                                                            className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-md text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300 text-xs"
+                                                            role="alert"
+                                                        >
+                                                            Não foi possível atualizar o status da entrega: {deliveriesRefreshError}
+                                                        </div>
+                                                    )}
 
                                                     <div className="mt-4">
                                                         <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">

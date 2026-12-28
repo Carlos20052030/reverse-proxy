@@ -81,16 +81,13 @@ export interface DeliveriesResponse {
 }
 
 /**
- * Fetch deliveries for a specific webhook (endpoint)
+ * Fetch deliveries for a specific webhook (endpoint).
+ * 401 is intercepted upstream by webhooksApiFetch before any JSON parsing.
  */
 export async function fetchDeliveries(endpointId: string): Promise<DeliveriesResponse> {
-  const res = await webhooksApi.get(`/deliveries?endpoint_id=${endpointId}&limit=50`);
+  const res = await webhooksApi.get(`/deliveries?endpoint_id=${encodeURIComponent(endpointId)}&limit=50`);
   if (!res.ok) {
-    const errorData = await safeJson(res);
-    const errorMessage = typeof errorData === 'object' && errorData && 'message' in errorData
-      ? String(errorData.message)
-      : `Error ${res.status}: ${res.statusText}`;
-    throw new Error(errorMessage);
+    throw new WebhooksApiError(res.status, await readApiErrorMessage(res));
   }
   return safeJson<DeliveriesResponse>(res);
 }

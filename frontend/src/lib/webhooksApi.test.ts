@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import api from './api';
 import webhooksApi, {
+  fetchDeliveries,
   fetchDeliveryAttempts,
   resendDelivery,
   setWebhooksNavigate,
@@ -39,6 +40,76 @@ function createMockResponse({
       ),
   } as unknown as Response;
 }
+
+describe('webhooksApi - fetchDeliveries', () => {
+  const mockFetch = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockReset();
+    globalThis.fetch = mockFetch;
+    setWebhooksNavigate(vi.fn());
+    vi.mocked(window.localStorage.getItem).mockReturnValue('test-token');
+  });
+
+  it('throws WebhooksApiError with { error } message on JSON error response', async () => {
+    mockFetch.mockResolvedValueOnce(
+      createMockResponse({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        body: { error: 'endpoint not found' },
+      }),
+    );
+
+    await expect(fetchDeliveries('wh_1')).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof WebhooksApiError &&
+        err.status === 404 &&
+        err.message === 'endpoint not found'
+      );
+    });
+  });
+
+  it('throws WebhooksApiError with { message } on JSON error response', async () => {
+    mockFetch.mockResolvedValueOnce(
+      createMockResponse({
+        ok: false,
+        status: 500,
+        statusText: 'Internal Server Error',
+        body: { message: 'database unavailable' },
+      }),
+    );
+
+    await expect(fetchDeliveries('wh_1')).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof WebhooksApiError &&
+        err.status === 500 &&
+        err.message === 'database unavailable'
+      );
+    });
+  });
+
+  it('throws WebhooksApiError with plain text body on non-JSON error response', async () => {
+    mockFetch.mockResolvedValueOnce(
+      createMockResponse({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        contentType: 'text/plain',
+        body: 'upstream bad gateway',
+      }),
+    );
+
+    await expect(fetchDeliveries('wh_1')).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof WebhooksApiError &&
+        err.status === 502 &&
+        err.message === 'upstream bad gateway'
+      );
+    });
+  });
+});
 
 describe('webhooksApi - fetchDeliveryAttempts', () => {
   const mockFetch = vi.fn<typeof fetch>();
