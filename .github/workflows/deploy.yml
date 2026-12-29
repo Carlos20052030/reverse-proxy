@@ -15,30 +15,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27'
 
       - name: Build
         run: go build ./...
 
+      - name: Run tests
+        run: go test -race ./...
+
   gosec:
     name: gosec
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27'
 
       - name: Install gosec
-        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
 
       - name: Run gosec
         run: gosec -confidence=high -severity=high ./...
@@ -50,17 +53,17 @@ jobs:
     if: success()
     steps:
       - name: Checkout reverse-proxy
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Checkout bookmarks-api
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           repository: Carlos20052030/bookmarks-api
           path: bookmarks-api
           token: ${{ secrets.BACKEND_REPO_TOKEN }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -110,10 +113,10 @@ jobs:
     if: success()
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -131,7 +134,7 @@ jobs:
     if: success()
     steps:
       - name: Deploy to VPS via SSH
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}

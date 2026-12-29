@@ -6,3 +6,5 @@ retention
 .claude/
 
 node_modules/
+.env.*
+!.env.example
