@@ -44,7 +44,7 @@ export default function Docs() {
               <h3 className="font-semibold text-slate-900 dark:text-white mb-2">API Keys (Machine-to-Machine)</h3>
               <p className="text-slate-600 dark:text-slate-300 mb-3">
                 Para integrações servidor-a-servidor, gere API Keys no dashboard. As chaves são exibidas
-                apenas uma vez na criação e armazenadas com hash bcrypt.
+                apenas uma vez na criação e armazenadas com hash bcrypt (sobre pré-hash SHA-256).
               </p>
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`X-API-Key: nuntix_live_<sua_chave>`}
@@ -827,7 +827,7 @@ Response:
   "url": "https://example.com",
   "title": "Exemplo",
   "tags": [],
-  "created_at": "2024-01-15T10:30:00Z"
+  "created_at": "2026-01-15T10:30:00Z"
 }`;
 }
 
@@ -856,8 +856,8 @@ function checkUsageExample(): string {
 Response:
 {
   "plan": "pro",
-  "period_end": "2024-12-31T23:59:59Z",
-  "subscription_ends_at": "2024-12-31T23:59:59Z",
+  "period_end": "2026-12-31T23:59:59Z",
+  "subscription_ends_at": "2026-12-31T23:59:59Z",
   "requests": { "used": 50000, "limit": 1000000 },
   "webhooks": { "used": 25, "limit": 50 }
 }`;

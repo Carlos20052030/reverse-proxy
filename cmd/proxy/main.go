@@ -24,7 +24,8 @@ func main() {
 	// Database connection (kept for potential future use / health checks)
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgres://bookmarks:senha_simples_local_123@localhost:5432/webhook_dispatcher?sslmode=disable"
+		logger.Error("DATABASE_URL environment variable is required")
+		os.Exit(1)
 	}
 
 	db, err := sql.Open("pgx", dbURL)
@@ -54,8 +55,8 @@ func main() {
 	// Create the proxy with resolver, rate limiter, and metrics
 	// The resolver maps hosts to upstream URLs
 	resolver := proxy.NewMapResolver(map[string]string{
-		"api.nuntix.com.br":        bookmarksAPI.String(),
-		"webhooks.nuntix.com.br":   webhookDispatcher.String(),
+		"api.nuntix.com.br":      bookmarksAPI.String(),
+		"webhooks.nuntix.com.br": webhookDispatcher.String(),
 		// nuntix.com.br routes based on path prefix in the proxy's ServeHTTP
 	})
 
