@@ -44,7 +44,9 @@ export default function Docs() {
               <h3 className="font-semibold text-slate-900 dark:text-white mb-2">API Keys (Machine-to-Machine)</h3>
               <p className="text-slate-600 dark:text-slate-300 mb-3">
                 Para integrações servidor-a-servidor, gere API Keys no dashboard. As chaves são exibidas
-                apenas uma vez na criação e armazenadas com hash bcrypt (sobre pré-hash SHA-256).
+                apenas uma vez na criação. Novas chaves são armazenadas como hash HMAC-SHA256 com pepper
+                de servidor e verificadas em tempo constante; chaves legadas (v1) continuam válidas com
+                migração automática para v2 no primeiro uso.
               </p>
               <pre className="bg-slate-900 text-slate-100 rounded p-4 overflow-x-auto text-sm">
 {`X-API-Key: nuntix_live_<sua_chave>`}
