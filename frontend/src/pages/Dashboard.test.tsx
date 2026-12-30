@@ -252,6 +252,8 @@ describe('Dashboard Page - Loading & Display', () => {
         expect(screen.getByText('Ações Rápidas')).toBeInTheDocument();
         expect(screen.getByText('Gerenciar API Keys')).toBeInTheDocument();
         expect(screen.getByText('Ver Histórico de Webhooks')).toBeInTheDocument();
+        expect(screen.getByText('Fontes de Webhook')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /Fontes de Webhook/i })).toHaveAttribute('href', '/webhook-sources');
         expect(screen.getByText('Fazer Upgrade para Pro')).toBeInTheDocument();
     });
 });

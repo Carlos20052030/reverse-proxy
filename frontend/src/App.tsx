@@ -7,6 +7,7 @@ import ResetPassword from './pages/ResetPassword';
 import Dashboard from './pages/Dashboard';
 import ApiKeys from './pages/ApiKeys';
 import Webhooks from './pages/Webhooks';
+import WebhookSources from './pages/WebhookSources';
 import Billing from './pages/Billing';
 import Terms from './pages/Terms';
 import Privacy from './pages/Privacy';
@@ -40,6 +41,7 @@ function App() {
                         <Route path="/dashboard" element={<Dashboard />} />
                         <Route path="/api-keys" element={<ApiKeys />} />
                         <Route path="/webhooks" element={<Webhooks />} />
+                        <Route path="/webhook-sources" element={<WebhookSources />} />
                         <Route path="/billing" element={<Billing />} />
                     </Route>
                 </Routes>

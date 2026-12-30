@@ -705,7 +705,7 @@ const normalizedStatus = rawStatusValue.toLowerCase();
                 {/* Quick Links Grid */}
                 <div>
                     <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-4">Ações Rápidas</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                         <Link
                             to="/api-keys"
                             className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm hover:border-primary-300 dark:hover:border-primary-700 transition-colors group"
@@ -730,6 +730,19 @@ const normalizedStatus = rawStatusValue.toLowerCase();
                             </div>
                             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">Ver Histórico de Webhooks</h3>
                             <p className="text-slate-600 dark:text-slate-400 text-sm">Monitore entregas, retries e debugue payloads</p>
+                        </Link>
+
+                        <Link
+                            to="/webhook-sources"
+                            className="bg-white dark:bg-slate-800 rounded-xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm hover:border-primary-300 dark:hover:border-primary-700 transition-colors group"
+                        >
+                            <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900/30 rounded-xl flex items-center justify-center mb-4 group-hover:bg-indigo-200 dark:group-hover:bg-indigo-900/50 transition-colors">
+                                <svg className="w-6 h-6 text-indigo-600 dark:text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                </svg>
+                            </div>
+                            <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">Fontes de Webhook</h3>
+                            <p className="text-slate-600 dark:text-slate-400 text-sm">Crie e gerencie URLs de ingestão para receber eventos externos</p>
                         </Link>
 
                         <Link
