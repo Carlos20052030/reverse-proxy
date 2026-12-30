@@ -236,7 +236,7 @@ export default function ApiKeys() {
                     {new Date(k.created_at).toLocaleString()}
                 </td>
                 <td className={`text-sm align-middle ${statusBorder} px-2 py-1 rounded}`}>
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusBg} ${statusText}`}>`{statusLabel}</span>
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusBg} ${statusText}`}>{statusLabel}</span>
                 </td>
                 <td className="align-middle space-x-1">
                     {!isRevoked && (
