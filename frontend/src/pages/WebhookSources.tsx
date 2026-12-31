@@ -846,7 +846,7 @@ export default function WebhookSources() {
                                                 {source.has_secret ? (
                                                     <div className="space-y-1.5">
                                                         <div>
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300">
+                                                            <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300">
                                                                 HMAC ativo
                                                             </span>
                                                         </div>
@@ -885,7 +885,7 @@ export default function WebhookSources() {
                                                 ) : (
                                                     <div className="space-y-1.5">
                                                         <div>
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
+                                                            <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
                                                                 Sem assinatura
                                                             </span>
                                                         </div>
