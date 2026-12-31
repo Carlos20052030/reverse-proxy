@@ -4,9 +4,12 @@ import {
   buildIngestUrl,
   createWebhookSource,
   deleteWebhookSource,
+  deleteWebhookSourceSecret,
   listWebhookSources,
+  setWebhookSourceSecret,
   updateWebhookSourceName,
   WebhookSourcesApiError,
+  type SetWebhookSourceSecretResponse,
   type WebhookSource,
 } from './webhookSourcesApi';
 
@@ -51,6 +54,8 @@ const sampleSource: WebhookSource = {
   source_id: 'src_abc123',
   name: 'Stripe Produção',
   ingest_path: '/in/src_abc123',
+  has_secret: false,
+  secret_updated_at: null,
   created_at: '2026-12-20T12:00:00Z',
   updated_at: '2026-12-20T12:00:00Z',
 };
@@ -185,6 +190,104 @@ describe('webhookSourcesApi', () => {
         },
       });
       expect(response.json).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setWebhookSourceSecret', () => {
+    it('sends POST /api/webhook-sources/{id}/secret with URL-encoded id and returns secret payload', async () => {
+      const secretResponse: SetWebhookSourceSecretResponse = {
+        secret: 'whsec_0123456789abcdef',
+        has_secret: true,
+        secret_updated_at: '2026-12-28T14:30:00Z',
+      };
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          body: secretResponse,
+        }),
+      );
+
+      const result = await setWebhookSourceSecret('ws/123');
+
+      expect(mockFetch).toHaveBeenCalledWith('/api/webhook-sources/ws%2F123/secret', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-token',
+        },
+      });
+      expect(result).toEqual(secretResponse);
+    });
+
+    it('throws WebhookSourcesApiError on 503 signing_unavailable', async () => {
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 503,
+          statusText: 'Service Unavailable',
+          body: {
+            error: 'signing_unavailable',
+            message: 'Webhook signing is not configured on the server',
+          },
+        }),
+      );
+
+      await expect(setWebhookSourceSecret('ws_1')).rejects.toSatisfy((err: unknown) => {
+        return (
+          err instanceof WebhookSourcesApiError &&
+          err.status === 503 &&
+          err.code === 'signing_unavailable' &&
+          err.message === 'Webhook signing is not configured on the server'
+        );
+      });
+    });
+  });
+
+  describe('deleteWebhookSourceSecret', () => {
+    it('sends DELETE /api/webhook-sources/{id}/secret with URL-encoded id and handles 204 No Content without parsing JSON', async () => {
+      const response = createMockResponse({
+        ok: true,
+        status: 204,
+        statusText: 'No Content',
+        contentType: null,
+      });
+      mockFetch.mockResolvedValueOnce(response);
+
+      await expect(deleteWebhookSourceSecret('ws/123')).resolves.toBeUndefined();
+
+      expect(mockFetch).toHaveBeenCalledWith('/api/webhook-sources/ws%2F123/secret', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-token',
+        },
+      });
+      expect(response.json).not.toHaveBeenCalled();
+    });
+
+    it('throws WebhookSourcesApiError on failure', async () => {
+      mockFetch.mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 503,
+          statusText: 'Service Unavailable',
+          body: {
+            error: 'signing_unavailable',
+            message: 'Signing disabled',
+          },
+        }),
+      );
+
+      await expect(deleteWebhookSourceSecret('ws_1')).rejects.toSatisfy((err: unknown) => {
+        return (
+          err instanceof WebhookSourcesApiError &&
+          err.status === 503 &&
+          err.code === 'signing_unavailable' &&
+          err.message === 'Signing disabled'
+        );
+      });
     });
   });
 

@@ -7,8 +7,16 @@ export interface WebhookSource {
   source_id: string;
   name: string;
   ingest_path: string;
+  has_secret: boolean;
+  secret_updated_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface SetWebhookSourceSecretResponse {
+  secret: string;
+  has_secret: boolean;
+  secret_updated_at: string;
 }
 
 interface ListWebhookSourcesResponse {
@@ -109,6 +117,33 @@ export async function updateWebhookSourceName(
 export async function deleteWebhookSource(id: string): Promise<void> {
   const res = await fetchWithAuthRefresh(
     `${WEBHOOK_SOURCES_BASE_URL}/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  if (!res.ok) {
+    throw await parseApiError(res);
+  }
+}
+
+export async function setWebhookSourceSecret(
+  id: string,
+): Promise<SetWebhookSourceSecretResponse> {
+  const res = await fetchWithAuthRefresh(
+    `${WEBHOOK_SOURCES_BASE_URL}/${encodeURIComponent(id)}/secret`,
+    {
+      method: 'POST',
+    },
+  );
+  if (!res.ok) {
+    throw await parseApiError(res);
+  }
+  return safeJson<SetWebhookSourceSecretResponse>(res);
+}
+
+export async function deleteWebhookSourceSecret(id: string): Promise<void> {
+  const res = await fetchWithAuthRefresh(
+    `${WEBHOOK_SOURCES_BASE_URL}/${encodeURIComponent(id)}/secret`,
     {
       method: 'DELETE',
     },
