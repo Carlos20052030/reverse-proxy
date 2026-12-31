@@ -6,7 +6,9 @@ import {
     buildIngestUrl,
     createWebhookSource,
     deleteWebhookSource,
+    deleteWebhookSourceSecret,
     listWebhookSources,
+    setWebhookSourceSecret,
     updateWebhookSourceName,
     WebhookSourcesApiError,
     type WebhookSource,
@@ -47,6 +49,25 @@ function isPlanLimitApiError(err: unknown): boolean {
     );
 }
 
+function isSigningUnavailableApiError(err: unknown): boolean {
+    return (
+        err instanceof WebhookSourcesApiError &&
+        (err.code === 'signing_unavailable' || err.status === 503)
+    );
+}
+
+type SecretAction =
+    | { type: 'generate'; source: WebhookSource }
+    | { type: 'rotate'; source: WebhookSource }
+    | { type: 'remove'; source: WebhookSource };
+
+interface RevealedSecretState {
+    sourceId: string;
+    sourceName: string;
+    secret: string;
+    action: 'generate' | 'rotate';
+}
+
 export default function WebhookSources() {
     const navigate = useNavigate();
 
@@ -77,12 +98,21 @@ export default function WebhookSources() {
     const [sourceToDelete, setSourceToDelete] = useState<WebhookSource | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
 
+    // Signing secret one-time reveal banner
+    const [revealedSecret, setRevealedSecret] = useState<RevealedSecretState | null>(null);
+    const [secretCopied, setSecretCopied] = useState(false);
+
+    // Signing secret confirmation modal state
+    const [pendingSecretAction, setPendingSecretAction] = useState<SecretAction | null>(null);
+    const [isUpdatingSecret, setIsUpdatingSecret] = useState(false);
+
     // Toast state
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
     const mountedRef = useRef(true);
     const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const createdCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const secretCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const rowCopiedTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
     const showToast = (message: string, type: 'success' | 'error') => {
@@ -115,6 +145,10 @@ export default function WebhookSources() {
             if (createdCopiedTimerRef.current) {
                 clearTimeout(createdCopiedTimerRef.current);
                 createdCopiedTimerRef.current = null;
+            }
+            if (secretCopiedTimerRef.current) {
+                clearTimeout(secretCopiedTimerRef.current);
+                secretCopiedTimerRef.current = null;
             }
             Object.values(rowTimers).forEach(clearTimeout);
             Object.keys(rowTimers).forEach((key) => delete rowTimers[key]);
@@ -160,6 +194,40 @@ export default function WebhookSources() {
         }
         setCreatedSource(null);
         setCreatedCopied(false);
+    };
+
+    const handleDismissSecretBanner = () => {
+        if (secretCopiedTimerRef.current) {
+            clearTimeout(secretCopiedTimerRef.current);
+            secretCopiedTimerRef.current = null;
+        }
+        setRevealedSecret(null);
+        setSecretCopied(false);
+    };
+
+    const handleCopySecret = async () => {
+        if (!revealedSecret) return;
+        try {
+            if (!navigator.clipboard?.writeText) {
+                throw new Error('Clipboard API indisponível');
+            }
+            await navigator.clipboard.writeText(revealedSecret.secret);
+            if (!mountedRef.current) return;
+            setSecretCopied(true);
+            if (secretCopiedTimerRef.current) {
+                clearTimeout(secretCopiedTimerRef.current);
+            }
+            secretCopiedTimerRef.current = setTimeout(() => {
+                if (mountedRef.current) {
+                    setSecretCopied(false);
+                }
+                secretCopiedTimerRef.current = null;
+            }, COPIED_FEEDBACK_MS);
+        } catch {
+            if (mountedRef.current) {
+                showToast('Não foi possível copiar o secret para a área de transferência.', 'error');
+            }
+        }
     };
 
     const handleCopyCreatedUrl = async () => {
@@ -292,6 +360,11 @@ export default function WebhookSources() {
                 prev.map((item) => (item.id === updated.id ? updated : item)),
             );
             setCreatedSource((prev) => (prev && prev.id === updated.id ? updated : prev));
+            setRevealedSecret((prev) =>
+                prev && prev.sourceId === updated.id
+                    ? { ...prev, sourceName: updated.name }
+                    : prev,
+            );
             setEditingId(null);
             setEditingName('');
             setRenameError('');
@@ -322,6 +395,9 @@ export default function WebhookSources() {
             if (createdSource?.id === target.id) {
                 handleDismissCreatedBanner();
             }
+            if (revealedSecret?.sourceId === target.id) {
+                handleDismissSecretBanner();
+            }
             if (editingId === target.id) {
                 handleCancelRename();
             }
@@ -339,6 +415,131 @@ export default function WebhookSources() {
             }
         }
     };
+
+    const handleConfirmSecretAction = async () => {
+        if (!pendingSecretAction) return;
+        const { type, source: target } = pendingSecretAction;
+
+        setIsUpdatingSecret(true);
+        try {
+            if (type === 'remove') {
+                await deleteWebhookSourceSecret(target.id);
+                if (!mountedRef.current) return;
+
+                setSources((prev) =>
+                    prev.map((item) =>
+                        item.id === target.id
+                            ? { ...item, has_secret: false, secret_updated_at: null }
+                            : item,
+                    ),
+                );
+                setCreatedSource((prev) =>
+                    prev && prev.id === target.id
+                        ? { ...prev, has_secret: false, secret_updated_at: null }
+                        : prev,
+                );
+                if (revealedSecret?.sourceId === target.id) {
+                    handleDismissSecretBanner();
+                }
+                setPendingSecretAction(null);
+                showToast('Secret de assinatura removido com sucesso.', 'success');
+            } else {
+                const result = await setWebhookSourceSecret(target.id);
+                if (!mountedRef.current) return;
+
+                setSources((prev) =>
+                    prev.map((item) =>
+                        item.id === target.id
+                            ? {
+                                  ...item,
+                                  has_secret: result.has_secret,
+                                  secret_updated_at: result.secret_updated_at,
+                              }
+                            : item,
+                    ),
+                );
+                setCreatedSource((prev) =>
+                    prev && prev.id === target.id
+                        ? {
+                              ...prev,
+                              has_secret: result.has_secret,
+                              secret_updated_at: result.secret_updated_at,
+                          }
+                        : prev,
+                );
+                if (secretCopiedTimerRef.current) {
+                    clearTimeout(secretCopiedTimerRef.current);
+                    secretCopiedTimerRef.current = null;
+                }
+                setRevealedSecret({
+                    sourceId: target.id,
+                    sourceName: target.name,
+                    secret: result.secret,
+                    action: type,
+                });
+                setSecretCopied(false);
+                setPendingSecretAction(null);
+            }
+        } catch (err) {
+            if (!mountedRef.current || isAuthRedirectError(err)) return;
+
+            setPendingSecretAction(null);
+            if (isSigningUnavailableApiError(err)) {
+                showToast(
+                    'A assinatura HMAC está indisponível no servidor no momento.',
+                    'error',
+                );
+                return;
+            }
+
+            const message = err instanceof Error ? err.message : 'Erro desconhecido';
+            const actionLabel =
+                type === 'remove'
+                    ? 'remover secret'
+                    : type === 'rotate'
+                      ? 'rotacionar secret'
+                      : 'gerar secret';
+            showToast(`Erro ao ${actionLabel}: ${message}`, 'error');
+        } finally {
+            if (mountedRef.current) {
+                setIsUpdatingSecret(false);
+            }
+        }
+    };
+
+    const secretModalConfig = (() => {
+        if (!pendingSecretAction) {
+            return {
+                title: '',
+                description: '',
+                confirmText: 'Confirmar',
+                variant: 'primary' as const,
+            };
+        }
+        const { type, source } = pendingSecretAction;
+        if (type === 'generate') {
+            return {
+                title: 'Gerar secret de assinatura',
+                description: `Tem certeza que deseja gerar um secret HMAC para a fonte "${source.name}"? Envios sem o header X-Webhook-Signature para /in/${source.source_id} passarão a retornar 401 imediatamente.`,
+                confirmText: 'Gerar secret',
+                variant: 'primary' as const,
+            };
+        }
+        if (type === 'rotate') {
+            return {
+                title: 'Rotacionar secret de assinatura',
+                description: `Tem certeza que deseja rotacionar o secret HMAC da fonte "${source.name}"? O secret atual será invalidado imediatamente.`,
+                confirmText: 'Rotacionar',
+                variant: 'danger' as const,
+            };
+        }
+        return {
+            title: 'Remover secret de assinatura',
+            description: `Tem certeza que deseja remover o secret HMAC da fonte "${source.name}"? A verificação HMAC será desativada e envios sem assinatura voltarão a ser aceitos.`,
+            confirmText: 'Remover',
+            variant: 'danger' as const,
+        };
+    })();
 
     const createdIngestUrl = createdSource ? buildIngestUrl(createdSource.ingest_path) : '';
 
@@ -466,6 +667,54 @@ export default function WebhookSources() {
                 </div>
             )}
 
+            {/* One-time Signing Secret Banner */}
+            {revealedSecret && (
+                <div
+                    className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-md dark:bg-amber-900/20 dark:border-amber-700"
+                    role="status"
+                    aria-label="Secret de assinatura HMAC"
+                >
+                    <div className="flex items-start justify-between gap-4">
+                        <div className="flex-1 min-w-0">
+                            <h3 className="text-sm font-medium text-amber-900 dark:text-amber-200">
+                                {revealedSecret.action === 'rotate'
+                                    ? `Secret de assinatura rotacionado para ${revealedSecret.sourceName}`
+                                    : `Secret de assinatura gerado para ${revealedSecret.sourceName}`}
+                            </h3>
+                            <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
+                                Copie e guarde este secret agora. Por segurança, ele é exibido apenas uma vez e não poderá ser visualizado novamente.
+                            </p>
+                            <div className="flex items-center gap-2 mt-2">
+                                <code className="block flex-1 p-2 bg-amber-100 rounded text-slate-900 font-mono text-xs break-all dark:bg-amber-900/40 dark:text-amber-100">
+                                    {revealedSecret.secret}
+                                </code>
+                                <button
+                                    type="button"
+                                    onClick={() => void handleCopySecret()}
+                                    className="px-3 py-1.5 text-xs font-medium rounded bg-amber-200 text-amber-900 hover:bg-amber-300 dark:bg-amber-800 dark:text-amber-100 dark:hover:bg-amber-700 transition-colors shrink-0"
+                                >
+                                    {secretCopied ? 'Copiado!' : 'Copiar'}
+                                </button>
+                            </div>
+                            <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                                Assine cada requisição com o header{' '}
+                                <code className="font-mono px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40">
+                                    X-Webhook-Signature: sha256=&lt;hmac_hex&gt;
+                                </code>{' '}
+                                calculado sobre o body bruto.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleDismissSecretBanner}
+                            className="px-2.5 py-1 text-xs font-medium rounded border border-amber-300 text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40 transition-colors shrink-0"
+                        >
+                            Dispensar
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Load Error Banner */}
             {loadError && (
                 <div
@@ -489,6 +738,9 @@ export default function WebhookSources() {
                                     URL de Ingestão
                                 </th>
                                 <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                                    Assinatura
+                                </th>
+                                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                                     Criada em
                                 </th>
                                 <th className="px-4 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -500,7 +752,7 @@ export default function WebhookSources() {
                             {loading ? (
                                 <tr>
                                     <td
-                                        colSpan={4}
+                                        colSpan={5}
                                         className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400"
                                     >
                                         Carregando fontes de webhook...
@@ -509,7 +761,7 @@ export default function WebhookSources() {
                             ) : sources.length === 0 ? (
                                 <tr>
                                     <td
-                                        colSpan={4}
+                                        colSpan={5}
                                         className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400"
                                     >
                                         Nenhuma fonte de webhook cadastrada. Crie uma fonte acima para começar.
@@ -590,6 +842,70 @@ export default function WebhookSources() {
                                                     {source.source_id}
                                                 </div>
                                             </td>
+                                            <td className="px-4 py-3 align-top">
+                                                {source.has_secret ? (
+                                                    <div className="space-y-1.5">
+                                                        <div>
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300">
+                                                                HMAC ativo
+                                                            </span>
+                                                        </div>
+                                                        {source.secret_updated_at && (
+                                                            <div className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                                                Atualizado em {formatDateTime(source.secret_updated_at)}
+                                                            </div>
+                                                        )}
+                                                        <div className="flex items-center gap-3 text-xs font-medium">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setPendingSecretAction({
+                                                                        type: 'rotate',
+                                                                        source,
+                                                                    })
+                                                                }
+                                                                className="text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-300 transition-colors"
+                                                            >
+                                                                Rotacionar
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setPendingSecretAction({
+                                                                        type: 'remove',
+                                                                        source,
+                                                                    })
+                                                                }
+                                                                className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 transition-colors"
+                                                            >
+                                                                Remover
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-1.5">
+                                                        <div>
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
+                                                                Sem assinatura
+                                                            </span>
+                                                        </div>
+                                                        <div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setPendingSecretAction({
+                                                                        type: 'generate',
+                                                                        source,
+                                                                    })
+                                                                }
+                                                                className="text-xs font-medium text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 transition-colors"
+                                                            >
+                                                                Gerar secret
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </td>
                                             <td className="px-4 py-3 whitespace-nowrap align-top text-xs text-slate-500 dark:text-slate-400">
                                                 {formatDateTime(source.created_at)}
                                             </td>
@@ -641,6 +957,23 @@ export default function WebhookSources() {
                 cancelText="Cancelar"
                 isLoading={isDeleting}
                 variant="danger"
+            />
+
+            {/* Signing Secret Confirmation Modal */}
+            <ConfirmModal
+                isOpen={pendingSecretAction !== null}
+                onClose={() => {
+                    if (!isUpdatingSecret) {
+                        setPendingSecretAction(null);
+                    }
+                }}
+                onConfirm={() => void handleConfirmSecretAction()}
+                title={secretModalConfig.title}
+                description={secretModalConfig.description}
+                confirmText={secretModalConfig.confirmText}
+                cancelText="Cancelar"
+                isLoading={isUpdatingSecret}
+                variant={secretModalConfig.variant}
             />
         </div>
     );

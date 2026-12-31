@@ -82,7 +82,7 @@ jobs:
             --label com.docker.compose.project=bookmarks-api \
             bookmarks-api_default || true
           # Create .env file with required environment variables
-          printf "POSTGRES_HOST=db\nPOSTGRES_USER=testuser\nPOSTGRES_PASSWORD=testpass\nPOSTGRES_DB=testdb\nPOSTGRES_PORT=5432\nJWT_SECRET=testsecret123456789012345678901234\nDISPATCHER_URL=http://localhost:8080\nAPI_KEY_PEPPER=testpepper123456789012345678901234\n" > .env
+          printf "POSTGRES_HOST=db\nPOSTGRES_USER=testuser\nPOSTGRES_PASSWORD=testpass\nPOSTGRES_DB=testdb\nPOSTGRES_PORT=5432\nJWT_SECRET=testsecret123456789012345678901234\nDISPATCHER_URL=http://localhost:8080\nAPI_KEY_PEPPER=testpepper123456789012345678901234\nWEBHOOK_SECRET_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" > .env
           docker compose up -d
           # Wait for health check
           for i in {1..60}; do
